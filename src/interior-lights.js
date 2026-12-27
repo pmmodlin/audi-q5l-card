@@ -4,6 +4,7 @@ const interiorShader=`
 varying vec3 trimPoint;
 varying float hingeZ;
 uniform float trimPower,cargoPower;
+uniform vec4 readingPower;
 float falloff(vec3 d){return exp(-dot(d,d));}
 
 float doorRecesses(vec3 p){
@@ -59,8 +60,7 @@ float cargoSpill(vec3 p){
  return volume*(.52*wall+.34*floorLight+.047);
 }
 
-// The two recessed openings in the overhead console aim at the same spot.
-// Only illuminate the receiving surfaces, never the openings themselves.
+// The selector has its own ambient beam independent of the reading lamps.
 float selectorSpot(vec3 p,vec3 surfaceNormal,float side){
  vec3 origin=vec3(side*.0724,1.488,.3026);
  vec3 axis=origin-vec3(0.,.798,.33);
@@ -69,6 +69,33 @@ float selectorSpot(vec3 p,vec3 surfaceNormal,float side){
  float r=dot(radial,radial);
  vec3 toConsole=normalize(mat3(viewMatrix)*axis);
  return exp(-r*47.)*(1.-smoothstep(.045,.1,r))*(.09+.65*max(dot(surfaceNormal,toConsole),0.));
+}
+
+// Mirror the measured lens and seat centres about the car's centre line.
+// Work in the body frame so the beam stays fixed while orbiting the camera.
+void readingLamp(vec3 p,vec3 albedo,vec3 surfaceNormal,inout float lens,inout float power){
+ bool front=p.z>-.49;
+ vec2 levels=trimPoint.x>0.?readingPower.xy:readingPower.zw;
+ float level=front?levels.x:levels.y;
+ if(level<=0.)return;
+ vec3 source=front?vec3(.0724,1.488,.3026):vec3(.497,1.518,-.9915);
+ vec3 d=p-source;
+ if(p.y>1.44){
+  float radius=front?.010:.0145;
+  float r=length(d)/radius;
+  // Use the original diffuser texture, keeping its dark surround unlit.
+  lens+=level*(1.-smoothstep(.93,1.13,r))*smoothstep(.035,.18,albedo.r);
+  power+=level*.10*exp(-r*r*.16);
+ }else if(p.y>.42 && p.y<1.32 && p.x>.09 && p.x<.72 && p.z> -1.32 && p.z<.48){
+  vec3 seat=front?vec3(.38,.575,.05):vec3(.39,.642,-.823);
+  vec2 radial=d.xz/(-d.y)-(seat.xz-source.xz)/(source.y-seat.y);
+  float r2=dot(radial,radial);
+  vec3 toLamp=normalize(mat3(viewMatrix)*vec3(-d.x*sign(trimPoint.x),-d.yz));
+  float facing=max(dot(surfaceNormal,toLamp),0.);
+  float beam=exp(-r2*13.)*(1.-smoothstep(.08,.19,r2));
+  float edge=smoothstep(.09,.20,p.x)*(1.-smoothstep(.59,.72,p.x));
+  power+=level*beam*edge*(.07+.96*facing);
+ }
 }
 
 vec3 localLight(vec3 albedo,vec3 surfaceNormal){
@@ -87,27 +114,33 @@ vec3 localLight(vec3 albedo,vec3 surfaceNormal){
   power=trimPower*.34*(selectorSpot(trimPoint,surfaceNormal,1.)+selectorSpot(trimPoint,surfaceNormal,-1.));
   ambient=trimPower*vec3(.001,.027,1.)*tunnelLight(p);
  }
+ #ifdef Q5_SEAT_LIGHT
+ if(abs(hingeZ)<.1)readingLamp(p,albedo,surfaceNormal,lens,power);
+ #endif
  return ambient+vec3(1.,.992,.972)*(3.2*lens+power*(.12+1.85*sqrt(max(albedo,vec3(0.)))));
 }
 `
 
-export function cargoLevel(open){
+export function openingLevel(open){
  const t=Math.min(1,Math.max(0,open/.22))
  return t*t*(3-2*t)
 }
 
 export function interiorLights(mats,inside){
- const cargo={value:0}
- for(const name of ['Int_Leather','Leather','carbon','Int_Transp','S aluminium','Int_Metal']){
+ const cargo={value:0},reading={value:new Float32Array(4)}
+ const seats=['Int_Leather','Leather','Perforation']
+ for(const name of [...seats,'carbon','Int_Transp','S aluminium','Int_Metal']){
   const material=mats[name]
   if(!material)continue
   const base=material.onBeforeCompile
+  if(seats.includes(name))material.defines.Q5_SEAT_LIGHT=1
   const key=material.customProgramCacheKey()
   material.customProgramCacheKey=()=>key+'-interior'
   material.onBeforeCompile=shader=>{
    base(shader)
    shader.uniforms.trimPower=inside
    shader.uniforms.cargoPower=cargo
+   shader.uniforms.readingPower=reading
    shader.vertexShader='varying vec3 trimPoint;varying float hingeZ;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
     #include <begin_vertex>
     trimPoint=position;
@@ -119,5 +152,9 @@ export function interiorLights(mats,inside){
    `)
   }
  }
- return open=>{cargo.value=cargoLevel(open)}
+ // Same order as the animated hinges (FL, RL, FR, RR), then the tailgate.
+ return progress=>{
+  for(let i=0;i<4;i++)reading.value[i]=openingLevel(progress[i])
+  cargo.value=openingLevel(progress[4])
+ }
 }

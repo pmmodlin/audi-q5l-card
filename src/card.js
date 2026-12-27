@@ -530,7 +530,16 @@ async function engine(canvas,signal){
  // The two primitives of each pane share vertices. Shade their continuous
  // surface with a ceramic border defined in metres, independent of topology.
  let roofPane
- car.traverse(o=>{if(o.material?.name==='Dark_glass')roofPane=o})
+ car.traverse(o=>{
+  if(o.material?.name==='Dark_glass')roofPane=o
+  // The GLB splits the headliner at triangle boundaries around the opening.
+  // Restore only the fabric faces, leaving the glass and plastic frame intact.
+  if(o.material?.name==='Int_cloth'){
+   for(const p of o.parent.children){
+    if(p.material?.name==='Panorama seal' && p.geometry.attributes.position===o.geometry.attributes.position)p.material=o.material
+   }
+  }
+ })
  if(roofPane){
   const windowMat=roofPane.material
   for(const p of roofPane.parent.children){
@@ -633,10 +642,11 @@ async function engine(canvas,signal){
   if(m.name==='Int_cloth'){
    // Headliner and pillar trims share an atlas with other fabric surfaces.
    // Preserve the original material below the belt line and spare the mats.
-   m.customProgramCacheKey=()=> 'q5l-black-headliner-61'
+   m.customProgramCacheKey=()=> 'q5l-black-headliner-111'
    m.onBeforeCompile=shader=>{
+    shader.uniforms.trimDay=climate.qLight
     shader.vertexShader='varying vec3 trimPosition;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n trimPosition=position;')
-    shader.fragmentShader='varying vec3 trimPosition;\n'+shader.fragmentShader
+    shader.fragmentShader='uniform float trimDay;varying vec3 trimPosition;\n'+shader.fragmentShader
      .replace('#include <map_fragment>',`#include <map_fragment>
       float blackTrim=smoothstep(1.025,1.08,trimPosition.y);
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.0065,.0067,.007),blackTrim);
@@ -647,6 +657,7 @@ async function engine(canvas,signal){
      .replace('#include <opaque_fragment>',`
       float illumination=dot(totalDiffuse+totalSpecular*.12,vec3(.2126,.7152,.0722));
       float blackValue=.0025+.014*illumination/(illumination+.012);
+      blackValue+=.010*trimDay*smoothstep(1.40,1.52,trimPosition.y);
       outgoingLight=mix(outgoingLight,blackValue*vec3(.96,.98,1.),blackTrim);
       #include <opaque_fragment>`)
    }
@@ -1203,7 +1214,7 @@ async function engine(canvas,signal){
   const upper=(power[0]+power[1]+power[2]+power[3])*.25
   mats.DashBoard.emissiveIntensity=.07+inside*1.91
   lightLevel.value=inside;mats.Azure.emissiveIntensity=inside*1.52
-  illuminateInterior(trunk)
+  illuminateInterior(a)
   const side=max(fl,rl,fr,rr)
   let [az,el]=exteriorAngles(mode,top,rear,side)
   let cx=.29*(max(fl,rl)-max(fr,rr))*(1-top),cy=.899-.031*rear+.142*trunk+.14*bonnet,cz=(.29-.5*rear-.14*rear*trunk-.105*run)*(1-top)

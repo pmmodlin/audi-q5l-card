@@ -8,7 +8,7 @@ import {rearLights} from '../src/oled.js'
 
 import {Object3D,Vector3,MeshStandardMaterial,ShaderLib} from 'three'
 import {aluminium} from '../src/aluminium.js'
-import {cargoLevel,interiorLights} from '../src/interior-lights.js'
+import {openingLevel,interiorLights} from '../src/interior-lights.js'
 import {hinges,setBeam} from '../src/door-lights.js'
 import {zoomFrame} from '../src/zoom.js'
 
@@ -124,12 +124,42 @@ test('Zoom preserves its anchor, follows a two-finger pan and stays bounded',()=
  assert.deepEqual(zoomFrame(frame,100,1,0,-1,1),{scale:4,x:.75,y:0})
 })
 
-test('Cargo lamps light up smoothly as the gate lifts and go dark at closure',()=>{
- assert.equal(cargoLevel(0),0)
- assert.equal(cargoLevel(.11),.5)
- assert.equal(cargoLevel(.22),1)
- assert.equal(cargoLevel(1),1)
- for(let i=1;i<=100;i++)assert.ok(cargoLevel(i/100)>=cargoLevel((i-1)/100))
+test('Door and cargo lamps light up smoothly and go dark at closure',()=>{
+ assert.equal(openingLevel(0),0)
+ assert.equal(openingLevel(.11),.5)
+ assert.equal(openingLevel(.22),1)
+ assert.equal(openingLevel(1),1)
+ for(let i=1;i<=100;i++)assert.ok(openingLevel(i/100)>=openingLevel((i-1)/100))
+})
+
+test('Each overhead diffuser and its seat follow only the matching door',()=>{
+ const materials=Object.fromEntries(['Int_Leather','Leather','Perforation','Dark_glass','Int_Transp']
+  .map(name=>[name,new MeshStandardMaterial({name})]))
+ const inside={value:0},update=interiorLights(materials,inside)
+ const uniforms=[]
+ for(const m of Object.values(materials)){
+  if(m.name==='Dark_glass'||m.name==='Int_Transp'){
+   assert.equal(m.defines.Q5_SEAT_LIGHT,undefined)
+   continue
+  }
+  const shader={...ShaderLib.standard,uniforms:{}}
+  m.onBeforeCompile(shader)
+  assert.equal(m.defines.Q5_SEAT_LIGHT,1)
+  uniforms.push(shader.uniforms.readingPower)
+ }
+ for(let door=0;door<4;door++){
+  const doors=[0,0,0,0]
+  doors[door]=1
+  update([...doors,0])
+  for(const light of uniforms)assert.deepEqual([...light.value],doors)
+ }
+ inside.value=1
+ update([1,.11,1,1,1])
+ assert.deepEqual([...uniforms[0].value],[1,.5,1,1])
+ update([1,0,1,1,1])
+ assert.deepEqual([...uniforms[0].value],[1,0,1,1])
+ update([0,0,0,0,1])
+ assert.deepEqual([...uniforms[0].value],[0,0,0,0])
 })
 
 test('Silver finish respects material boundaries and keeps cabin lighting off the wheels',()=>{
@@ -166,9 +196,9 @@ test('Cargo and cabin lighting update independently on the original trim',()=>{
  assert.equal(roof.onBeforeCompile,original)
  assert.ok(shader.fragmentShader.includes('outgoingLight+=localLight('))
  const {cargoPower,trimPower}=shader.uniforms
- update(1)
+ update([0,0,0,0,1])
  assert.deepEqual([cargoPower.value,trimPower.value],[1,0])
  inside.value=1
- update(0)
+ update([0,0,0,0,0])
  assert.deepEqual([cargoPower.value,trimPower.value],[0,1])
 })
