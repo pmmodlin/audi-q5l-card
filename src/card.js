@@ -674,7 +674,7 @@ async function engine(canvas,signal){
   if(add)mat.blending=T.AdditiveBlending
   let p=new T.Sprite(mat);p.renderOrder=4;scene.add(p);return p
  }
- let lamps=[],steam=[]
+ let lamps=[]
  for(let side of [-1,1]){
   const pair=optics.map(([x,y,z])=>{
    const halo=sprite(glow,0xc0e2ff,true)
@@ -695,7 +695,6 @@ async function engine(canvas,signal){
   lower.scale.set(.62,.23,1)
   lower.position.set(.62*side,.59,-2.31)
   lamps.push([pair,tail,stop,lower])
-  for(let i=0;i<15;i++)steam.push([sprite(vapor,0xf5f8ff),side,i/15])
  }
  // Recover sharp environment detail lost to the low-resolution roughness atlas.
  const sharp={value:null}
@@ -972,17 +971,23 @@ async function engine(canvas,signal){
  }
  // One depth-tested draw call for near and distant flakes. No particles
  // inside the cabin. Offset the entire field by actual wheel travel.
- const fg=new T.PlaneGeometry(1,1),Attr=fg.attributes.position.constructor
- const seeds=[],corners=[],faces=[]
+ // A seed is shared by the four corners of each camera-facing particle.
+ function billboards(count,seed){
+  const g=new T.PlaneGeometry(1,1),Attr=g.attributes.position.constructor
+  const seeds=new Float32Array(count*12),corners=new Float32Array(count*8),faces=[]
+  for(let i=0;i<count;i++){
+   const point=seed(i),k=i*4
+   for(let j=0;j<4;j++)seeds.set(point,(k+j)*3)
+   corners.set([0,0,1,0,0,1,1,1],i*8)
+   faces.push(k,k+1,k+2,k+2,k+1,k+3)
+  }
+  g.setAttribute('position',new Attr(seeds,3));g.deleteAttribute('normal')
+  g.setAttribute('uv',new Attr(corners,2));g.setIndex(faces)
+  return g
+ }
  let rng=71036
  function rand(){rng=(rng*16807)%2147483647;return rng/2147483647}
- for(let i=0;i<4700;i++){
-  const x=rand()*18-9,y=rand()*7,z=rand()*20-10
-  for(let n=0;n<4;n++){seeds.push(x,y,z);corners.push(n%2,Math.floor(n/2))}
-  let k=i*4;faces.push(k,k+1,k+2,k+2,k+1,k+3)
- }
- fg.setAttribute('position',new Attr(new Float32Array(seeds),3));fg.deleteAttribute('normal')
- fg.setAttribute('uv',new Attr(new Float32Array(corners),2));fg.setIndex(faces)
+ const fg=billboards(4700,()=>[rand()*18-9,rand()*7,rand()*20-10])
  const fm=new T.MeshBasicMaterial({transparent:true,depthWrite:false,toneMapped:false})
  fm.onBeforeCompile=s=>{
   uniforms(s)
@@ -1024,6 +1029,25 @@ async function engine(canvas,signal){
   `)
  }
  const flakes=new T.Mesh(fg,fm);flakes.frustumCulled=false;flakes.renderOrder=8;scene.add(flakes)
+ // All puffs use the same texture and colour. Animate both exhausts in one draw.
+ const exhaust=new T.MeshBasicMaterial({map:vapor,color:0xf5f8ff,depthWrite:false,transparent:true,toneMapped:false})
+ exhaust.onBeforeCompile=s=>{
+  uniforms(s)
+  s.vertexShader='uniform float qClock,qDrive;varying float puffAlpha;\n'+s.vertexShader.replace('#include <project_vertex>',`
+   float side=position.x,i=position.y;
+   float u=fract(qClock*.57+i+(side+1.)*.14);
+   vec3 center=vec3(side*(.613+.18*u)+.103*u*sin(i*25.+qClock*3.),
+                    .223+.48*u*u+.068*u*sin(48.*i+qClock*3.),-2.37-u*(1.46+qDrive*1.1));
+   vec4 mvPosition=modelViewMatrix*vec4(center,1.);
+   float a=5.*i+qClock*(i-.51)*1.8;
+   mvPosition.xy+=mat2(cos(a),sin(a),-sin(a),cos(a))*((uv-.5)*vec2(1.47,1.)*(.145+.71*u));
+   puffAlpha=min(1.,u*7.)*pow(1.-u,1.13);
+   gl_Position=projectionMatrix*mvPosition;
+  `)
+  s.fragmentShader='varying float puffAlpha;\n'+s.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\ndiffuseColor.a*=puffAlpha;')
+ }
+ const steam=new T.Mesh(billboards(30,i=>[i<15?-1:1,(i%15)/15,0]),exhaust)
+ steam.frustumCulled=false;steam.renderOrder=4;scene.add(steam)
  // Keep the parked scene's multisampled depth buffer. The opaque quad only
  // restores its colour. Snow, rain and exhaust still use the real depth test.
  const fx=new T.Scene()
@@ -1039,8 +1063,7 @@ async function engine(canvas,signal){
  quad.frustumCulled=false
  fx.add(quad)
  let cached='',enabled=!!renderer.copyFramebufferToTexture
- const particles=[flakes,...steam.map(x=>x[0])]
- if(enabled)fx.add(...particles)
+ if(enabled)fx.add(flakes,steam)
  releaseFx=()=>release(fx)
  function paint(key,animated){
   if(!enabled){renderer.render(scene,camera);return}
@@ -1107,14 +1130,9 @@ async function engine(canvas,signal){
  function render(a,t,d,mode,w={winter:false,day:1,amber:0,depth:0,elevation:41,azimuth:160},still=false,oled=3){
   const [fl,rl,fr,rr,trunk,lit,run,drive,top,rear,inside,bonnet]=a
   lighting(w,t,d,drive,lit)
-  for(let [p,s,i] of steam){
-   p.visible=run>.01&&mode!==5;if(!p.visible)continue
-   const u=(t*.57+i+(s+1)*.14)%1,r=.145+.71*u
-   p.position.set(s*(.613+.18*u)+.103*u*sin(i*25+t*3),.223+.48*u*u+.068*u*sin(48*i+t*3),-2.37-u*(1.46+drive*1.1))
-   p.material.rotation=5*i+t*(i-.51)*1.8
-   p.scale.set(r*1.47,r,1);p.material.opacity=.42*min(1,u*7)*(1-u)**1.13*run*(1-drive*.57)
-  }
-  const animated=flakes.visible||run>.01&&mode!==5
+  steam.visible=run>.01&&mode!==5
+  exhaust.opacity=.42*run*(1-drive*.57)
+  const animated=flakes.visible||steam.visible
   const key=still&&animated&&season!==2?[mode,oled,...a,d,w.depth,previousSun].join('|'):''
   if(key&&key===cached)return paint(key,true)
   doors.forEach((o,i)=>o.rotation.y=rad*[-58,-56,58,56][i]*a[i])
@@ -1268,7 +1286,9 @@ function dashboardArt(){
    const [x,y]=point(tach?89:(i%2===0?92:97),a)
    marks+=figures(tach?value/1000:value,x,y,tach?(compact?15:13.6):(i%2===0?7.55:5.65),tach&&value>=7000)
   }
-  return `<g class="dial" style="--x:${tach?162:638}px;--y:${tach?144:656}px">
+  // Separate SVG roots let the compositor reuse the scale markings during zoom.
+  return `<svg class="dial ${tach?'tach':'speed'} ${compact?'smallDials':'largeDials'}" viewBox="0 0 256 256">
+  <g transform="translate(128 128)">
   <path d="${arc(123,-146,146)}" stroke="#030305" stroke-width="10" fill="none"/>
   <path d="${arc(123,-146,146)}" stroke="url(#chrome)" stroke-width="${compact?4:2.9}" fill="none"/>
   ${tach?'<path d="'+arc(123,87,126)+'" stroke="#ff102b" stroke-width="3.4" fill="none"/>':''}
@@ -1288,7 +1308,7 @@ function dashboardArt(){
   <g data-field="${tach?'rev':'spd'}Pointer" class="pointer">
    <path d="M-2 -56L-.9 -121H.9L2 -56Z" transform="rotate(-3)" fill="#000" opacity=".46"/>
    <path d="M-2.1 -56L-1 -124H1L2.1 -56Z" fill="#ff0028" stroke="#ff4053" stroke-width=".42"/>
-  </g></g>`
+  </g></g></svg>`
  }
  const pump='<path d="M-9 7h12M-8 7V-6q0-2 2-2h5q2 0 2 2V7M-8-2h9M1-1q3 0 3 3v2a1.8 1.8 0 0 0 3.6 0v-8L4-8M6-6v2h1" fill="none" stroke="currentColor" stroke-width="1.35"/>'
  const fuel=(x,y)=>`<g transform="translate(${x} ${y})">
@@ -1298,7 +1318,8 @@ function dashboardArt(){
   <path d="M-24.5 14v5M0 14v5M24.5 14v5" stroke="#171618"/><text y="34" data-field="fuelMissing" font-size="12"></text>
  </g>`
  return `<button id="viewKey" type="button" title="Переключить вид приборной панели">
- <svg xmlns="http://www.w3.org/2000/svg" id="cockpit" viewBox="0 0 800 286" role="img" aria-label="Приборная панель Audi" text-anchor="middle" fill="#fffaf4" color="#fffaf4" font-family="system-ui, sans-serif" font-weight="500">
+ <span id="cockpit" role="img" aria-label="Приборная панель Audi">
+ <svg class="face" viewBox="0 0 800 286">
  <defs>
  <linearGradient id="chrome" x2=".28" y2="1"><stop stop-color="#fffef4"/><stop offset=".45" stop-color="#fffdf7"/><stop offset=".8" stop-color="#f8f2e7"/><stop offset="1" stop-color="#ccbfb5"/></linearGradient>
  <linearGradient id="silver" x1="0" y1=".9" x2="1" y2=".35"><stop stop-color="#e2dfd1"/><stop offset=".21" stop-color="#a1a39d"/><stop offset=".5" stop-color="#595c60"/><stop offset=".7" stop-color="#747677"/><stop offset="1" stop-color="#c5c6bf"/></linearGradient>
@@ -1311,10 +1332,12 @@ function dashboardArt(){
  </defs>
  <rect width="800" height="286" fill="#030305"/>
  <path fill="url(#lcd)" d="M8 121Q2 104 21 86Q86 11 171 8Q390 1 628 8Q718 11 779 86Q798 104 792 121L739 244Q725 275 643 277Q400 285 157 277Q75 275 61 244Z"/>
- <g class="largeDials">${dial(true,false)}${dial(false,false)}${fuel(162,138)}</g>
+ </svg>
+ <svg class="display" viewBox="0 0 800 286">
+ <g class="largeDials">${fuel(162,138)}</g>
  <g class="smallDials">
  <path class="fuelPlate" d="M69 56L112 32H192Q197 32 197 38L201 151L190 162Q144 122 98 162L82 151Z" fill="url(#fuelPlate)" stroke="#c6c3bb" stroke-width="1.1"/>
- <g class="fuelGauge">${fuel(137,90)}</g>${dial(true,true)}${dial(false,true)}
+ <g class="fuelGauge">${fuel(137,90)}</g>
  <g transform="translate(497 0)"><g class="enginePanel">
  <svg x="-59" y="106" width="118" height="70" viewBox="58 82 706 420" overflow="hidden" style="mix-blend-mode:screen;filter:contrast(1.09)">
   <defs><clipPath id="clusterCarShape" clipPathUnits="userSpaceOnUse"><path d="M68 345L73 312L81 292Q95 252 126 237L214 209Q210 190 229 179Q246 168 260 176L313 124Q332 105 371 102Q520 81 635 98Q677 102 697 148L723 209Q741 222 746 254Q769 286 745 385Q741 432 711 431L685 409L605 436Q588 498 565 494L546 468L520 454L127 444L72 421Z"/></clipPath></defs>
@@ -1364,7 +1387,9 @@ function dashboardArt(){
    <text x="466" y="267" data-field="outdoor"></text>
   </g>
  </g>
- </svg></button>`
+ </svg>
+ ${dial(true,false)}${dial(false,false)}${dial(true,true)}${dial(false,true)}
+ </span></button>`
 }
 function instrumentValues(h,p,fuelId,toFullId){
  const raw=id=>h.states[id]?.state
@@ -1455,8 +1480,8 @@ el.innerHTML=`<style>
 canvas{display:block;width:100%;height:auto;aspect-ratio:1.78;margin:46px 0 10px}
 header{display:flex;align-items:center;justify-content:space-between;position:absolute;top:15px;left:5%;right:5%;gap:8px;pointer-events:none}
 strong{font:600 clamp(17px,2.4vw,23px)/1.2 system-ui;letter-spacing:-.045em}
-span{display:flex;align-items:center;gap:7px;font:500 12px system-ui}
-span:before{content:'';width:7px;height:7px;background:var(--dot,#23836b);border-radius:50%}
+header span{display:flex;align-items:center;gap:7px;font:500 12px system-ui}
+header span:before{content:'';width:7px;height:7px;background:var(--dot,#23836b);border-radius:50%}
 footer{display:flex;flex-wrap:wrap;justify-content:center;gap:5px;padding:0 8px 14px}
 footer button:nth-child(5){order:9}
 footer button:nth-child(n+6){background:#b4c6d555}
@@ -1495,7 +1520,7 @@ output{min-width:54px;text-align:right;font-variant-numeric:tabular-nums}
 .weather button[aria-pressed=true]{background:#1767bd}
 .weather button:disabled{opacity:.5;cursor:default}
 canvas{margin-bottom:0}
-#cluster{background:#040406;color:#fafafa}
+#cluster{contain:layout paint;display:flow-root;overflow:hidden;overflow:clip;background:#040406;color:#fafafa}
 footer{padding-top:10px}
 #views{display:flex;justify-content:center;gap:0;border-top:1px solid #ffffff15;background:linear-gradient(#131419,#090a0d)}
 #views button{position:relative;flex:1 1 auto;padding:0 2px!important;white-space:nowrap;min-width:0;font:550 clamp(11px,3.35cqw,13px)/1.2 system-ui;min-height:44px;max-width:158px;border-radius:0;color:#b8c0cb;background:none}
@@ -1517,25 +1542,34 @@ footer{padding-top:10px}
 
 #viewKey{display:block;width:100%;margin:0;padding:0!important;background:#040406;border-radius:0;line-height:0;cursor:pointer}
 #viewKey:focus-visible{outline:2px solid #78bcff;outline-offset:-3px}
-#cockpit{display:block;width:100%;height:auto;font-variant-numeric:tabular-nums;user-select:none;pointer-events:none}
+#cockpit{display:block;width:100%;aspect-ratio:800/286;color:#fffaf4;fill:currentColor;text-anchor:middle;font:500 16px system-ui,sans-serif;font-variant-numeric:tabular-nums;user-select:none;pointer-events:none}
+#cockpit .face,#cockpit .display{position:absolute;inset:0;width:100%;height:100%}
+#cockpit .face{transform:translateZ(0)}
 #cockpit text{text-shadow:0 0 2px #fff1d83b}
 #cockpit .pointer{transform-origin:0 0;transition:transform .47s cubic-bezier(.2,.8,.36,1),opacity .15s}
 #cockpit rect[data-field]{transform-box:fill-box;transform-origin:left center;transition:transform .5s}
 #cockpit:not(.simulation) .demoOnly{display:none}
 #cluster{--glide:460ms cubic-bezier(.37,0,.28,1)}
-#viewKey{position:relative;overflow:hidden;height:0;padding-bottom:35.75%!important;transition:padding-bottom var(--glide)}
-#viewKey.short{padding-bottom:23.2353%!important}
-#cockpit{position:absolute;bottom:0;left:0;transform-origin:50% 100%}
-#cockpit.navigation{transform:translateY(1.6455%) scale(1.17647)}
-#cockpit,#cockpit :is(.dial,.dateBlock,.baseL,.baseR,.baseLine,.annunciators,.fuelGauge,.enginePanel){transition:transform var(--glide),opacity .26s}
-#cockpit :is(.largeDials,.smallDials){transition:opacity .18s linear .14s}
+/* Keep the SVG viewport fixed. The compositor moves the instruments and tray
+   together, independent of the layout updates needed for the card below. */
+#viewKey{position:relative;overflow:hidden;height:0;padding-bottom:35.75%!important}
+#cockpit{position:absolute;top:0;left:0;transform-origin:50% 0;transform:translate3d(0,0,0) scale(1)}
+#cockpit.navigation{transform:translate3d(0,-51.0078%,0) scale(1.17647)}
+#tray{position:relative;transform:translateY(0);transition:transform var(--glide),margin-bottom var(--glide)}
+#viewKey.short+#tray{transform:translateY(-12.5147cqw);margin-bottom:-12.5147%}
+#cockpit,#cockpit :is(.dateBlock,.baseL,.baseR,.baseLine,.annunciators,.fuelGauge,.enginePanel){transition:transform var(--glide),opacity .26s}
+#cockpit :is(.largeDials,.smallDials){transition:transform var(--glide),opacity .18s linear .14s}
 #cockpit.compact .largeDials,#cockpit:not(.compact) .smallDials{opacity:0}
-#cockpit :is(.dateBlock,.fuelGauge,.fuelPlate,.enginePanel,.enginePanel svg),#cockpit .largeDials>g:last-child{transition:transform var(--glide),opacity .18s .3s}
-#cockpit .dial>text{transition:opacity .15s .26s}
-#cockpit.compact .largeDials .dial>text,#cockpit:not(.compact) .smallDials .dial>text{opacity:0;transition:opacity .13s}
-#cockpit.navigation :is(.dateBlock,.fuelPlate,.enginePanel svg),#cockpit:not(.compact) :is(.fuelGauge,.fuelPlate,.enginePanel),#cockpit.compact .largeDials>g:last-child{opacity:0;transition:transform var(--glide),opacity .11s}
-.dial{transform:translate(var(--x),147px) scale(1)}
-.compact .dial{transform:translate(var(--y),203px) scale(.509)}
+#cockpit :is(.dateBlock,.fuelGauge,.fuelPlate,.enginePanel,.enginePanel svg),#cockpit g.largeDials>g:last-child{transition:transform var(--glide),opacity .18s .3s}
+#cockpit .dial>g>text{transition:opacity .15s .26s}
+#cockpit.compact .dial.largeDials>g>text,#cockpit:not(.compact) .dial.smallDials>g>text{opacity:0;transition:opacity .13s}
+#cockpit.navigation :is(.dateBlock,.fuelPlate,.enginePanel svg),#cockpit:not(.compact) :is(.fuelGauge,.fuelPlate,.enginePanel),#cockpit.compact g.largeDials>g:last-child{opacity:0;transition:transform var(--glide),opacity .11s}
+/* 256-unit tiles centred at (162,147) and (638,147). Compact moves each
+   centre 18 units out and 56 down, regardless of the viewport density. */
+.dial{position:absolute;width:32%;top:6.64336%;transform-origin:center;transform:translate(0,0) scale(1)}
+.tach{left:4.25%;--shift:-7.03125%}
+.speed{right:4.25%;--shift:7.03125%}
+.compact .dial{transform:translate(var(--shift),21.875%) scale(.509)}
 #cockpit .baseLine{transform-origin:400px 231px}
 #drawer{position:relative;height:0;overflow:hidden;overflow:clip;background:#101116;transition:height var(--glide)}
 #drawer>*{position:absolute;inset:0 0 auto;min-width:0;display:flow-root;opacity:1;transform:translateY(0);transition:opacity .26s ease-out .09s,transform var(--glide)}
@@ -1564,9 +1598,9 @@ footer{padding-top:10px}
 @container(max-width:680px){#combined{grid-template-columns:minmax(0,1fr)}#combined>*+*{border:0;border-top:1px solid #8892a233}}
 
 </style><ha-card><header><strong>Audi Q5L</strong><span role="status"></span></header><canvas aria-label="Audi Q5L в 3D"></canvas><small></small><div id="cluster">${dashboardArt()}
-<div id="views" role="group" aria-label="Вид приборной панели" hidden>
+<div id="tray"><div id="views" role="group" aria-label="Вид приборной панели" hidden>
 <button>Шкалы</button><button>Компакт</button><button>Карта</button><button>Диагностика</button><button>Журнал</button></div>
-<div id="drawer"><div id="navigator" inert></div><div id="combined" inert></div><div id="journal" inert></div></div></div><footer hidden>${['Авто','Спереди','Сзади','Сверху','Демо','Салон','Мотор','Багажник'].map((l,i)=>'<button aria-pressed="'+(i===0)+'">'+l+'</button>').join('')}</footer><button id="check" hidden aria-expanded="false" aria-controls="panel">Проверка сценариев</button>
+<div id="drawer"><div id="navigator" inert></div><div id="combined" inert></div><div id="journal" inert></div></div></div></div><footer hidden>${['Авто','Спереди','Сзади','Сверху','Демо','Салон','Мотор','Багажник'].map((l,i)=>'<button aria-pressed="'+(i===0)+'">'+l+'</button>').join('')}</footer><button id="check" hidden aria-expanded="false" aria-controls="panel">Проверка сценариев</button>
 <section id="panel" hidden>
 <p>Тест приборки и 3D · Без команд машине</p>
 <div class="grid">${Object.entries(scenarios).map(([k,name])=>'<label>'+name+'<input type="checkbox" role="switch" name="'+k+'"></label>').join('')}</div>

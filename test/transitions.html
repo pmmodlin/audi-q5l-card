@@ -21,12 +21,27 @@ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
 // In WebKit a transition overriding an SVG transform could start at (0, 0).
 let samples=0
 function checkAnchors(){
- const inverse=get('#cockpit > rect').getScreenCTM().inverse()
+ const inverse=get('#cockpit .display').getScreenCTM().inverse()
  for(const [selector,x] of [['.annunciators',254],['.enginePanel',497]]){
   const point=inverse.multiply(get(selector).getScreenCTM())
   check(Math.abs(point.e-x)<.5,'Горизонтальный скачок '+selector+' до '+point.e)
  }
  samples++
+}
+function checkLayout(n){
+ const box=selector=>get(selector).getBoundingClientRect()
+ const panel=box('#cockpit'),view=box('#viewKey'),tabs=box('#views')
+ const scale=panel.width/800
+ const near=(a,b,message)=>check(Math.abs(a-b)<1.5,message+' · '+n)
+ near(tabs.top-view.top,view.width*(n<3?286/800:158/680),'Высота приборки')
+ near(box('#cluster').bottom,box('#drawer').bottom,'Нижняя граница карточки')
+ for(const side of ['tach','speed']){
+  const dial=box((n===1?'.largeDials':'.smallDials')+'.'+side)
+  const x=n===1?162:144
+  near(dial.left+dial.width/2,panel.left+scale*(side==='tach'?x:800-x),'Положение по горизонтали')
+  near(dial.top+dial.height/2,panel.top+scale*(n===1?147:203),'Положение по вертикали')
+  near(dial.width,256*scale*(n===1?1:.509),'Диаметр шкалы')
+ }
 }
 
 // Use deterministic heights and isolate transitions from network and WebGL.
@@ -50,6 +65,7 @@ async function run(){
   checkAnchors()
   while(!reduced&&(await frame())-start<520)checkAnchors()
   checkAnchors()
+  checkLayout(n)
  }
  for(const n of [3,2,4,5,3,1,5,2]){
   const start=drawer.offsetHeight
