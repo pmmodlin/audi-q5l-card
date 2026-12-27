@@ -1,4 +1,5 @@
 import { rearLights } from './oled.js'
+import { bindPress } from './press.js'
 import { resolveConfig, mappedStates, configureClimate, defaultConfig, diagnostics } from './config.js'
 import mini from './mini.webp'
 import './map.js'
@@ -1492,7 +1493,7 @@ constructor(){
 super();let el=this.attachShadow({mode:'open'})
 el.innerHTML=`<style>
 :host{display:block;min-width:0}ha-card{container-type:inline-size;display:block;overflow:hidden;position:relative;background:radial-gradient(ellipse at 50% 49%,#fafbfc 0%,#e1e6ec 60%,#c9d1db 110%);color:#18222d;border:0;border-radius:22px;isolation:isolate}
-canvas{display:block;width:100%;height:auto;aspect-ratio:1.78;margin:46px 0 10px}
+canvas{display:block;width:100%;height:auto;aspect-ratio:1.78}
 header{display:flex;align-items:center;justify-content:space-between;position:absolute;top:15px;left:5%;right:5%;gap:8px;pointer-events:none}
 strong{font:600 clamp(17px,2.4vw,23px)/1.2 system-ui;letter-spacing:-.045em}
 header span{display:flex;align-items:center;gap:7px;font:500 12px system-ui}
@@ -1505,10 +1506,19 @@ header{z-index:2}
 button{color:#34404d;background:#ffffff63;border:none;padding:7px 12px;font:500 12px system-ui;border-radius:20px;cursor:pointer}
 button[aria-pressed=true]{color:white;background:#202933}
 small{position:absolute;top:44%;left:5%;right:5%;text-align:center;color:#58657a;font:500 13px system-ui}small:empty{display:none}
-@media(max-width:540px){canvas{aspect-ratio:1.64;margin-top:42px}header{top:12px}button{padding:7px clamp(4px,1.9vw,10px)}}
+@media(max-width:540px){canvas{aspect-ratio:1.64}header{top:12px}button{padding:7px clamp(4px,1.9vw,10px)}}
 footer{padding-bottom:9px}
 [hidden]{display:none!important}
 button,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#model,#viewKey{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#model{position:relative;display:block;padding:0!important;margin:46px 0 0;width:100%;border-radius:0;background:transparent}
+@media(max-width:540px){#model{margin-top:42px}}
+#model:focus-visible{outline:2px solid #78bcff;outline-offset:-3px}
+#model canvas,small{pointer-events:none}
+#lab{display:grid;grid-template-rows:1fr;transition:grid-template-rows .32s ease,opacity .22s}
+#lab>div{overflow:hidden;min-height:0}
+#lab[inert]{grid-template-rows:0fr;visibility:hidden;opacity:0;transition:grid-template-rows .32s ease,opacity .2s,visibility 0s .32s}
+#tray #lab>div{background:#e1e6ec;color:#18222d}
 #check{border-radius:0;background:transparent;display:flex;align-items:center;justify-content:center;gap:8px;min-height:40px;width:calc(100% - 24px);margin:0 12px;border-top:1px solid #2937441a;color:#32485f;font-weight:600}
 #check:after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
 #check[aria-expanded=true]{color:#145893}
@@ -1534,7 +1544,6 @@ output{min-width:54px;text-align:right;font-variant-numeric:tabular-nums}
 .weather button{flex:1;min-height:33px;padding:5px 1px}
 .weather button[aria-pressed=true]{background:#1767bd}
 .weather button:disabled{opacity:.5;cursor:default}
-canvas{margin-bottom:0}
 #cluster{contain:layout paint;display:flow-root;overflow:hidden;overflow:clip;background:#040406;color:#fafafa}
 footer{padding-top:10px}
 #views{display:flex;justify-content:center;gap:0;border-top:1px solid #ffffff15;background:linear-gradient(#131419,#090a0d)}
@@ -1606,11 +1615,12 @@ footer{padding-top:10px}
 #combined>*+*{border-left:1px solid #8892a233}
 @container(max-width:680px){#combined{grid-template-columns:minmax(0,1fr)}#combined>*+*{border:0;border-top:1px solid #8892a233}}
 
-</style><ha-card><header><strong>Audi Q5L</strong><span role="status"></span></header><canvas aria-label="Audi Q5L в 3D"></canvas><small></small><div id="cluster">${dashboardArt()}
+</style><ha-card><header><strong>Audi Q5L</strong><span role="status"></span></header><button id="model" type="button" aria-pressed="false" aria-expanded="false" aria-controls="panel" title="Нажать — демо, удерживать — проверка сценариев"><canvas aria-hidden="true"></canvas></button><small></small><div id="cluster">${dashboardArt()}
 <div id="tray"><div id="views" role="group" aria-label="Вид приборной панели" hidden>
 <button>Шкалы</button><button>Компакт</button><button>Карта</button><button>Диагностика</button><button>Журнал</button></div>
-<div id="drawer"><div id="navigator" inert></div><div id="combined" inert></div><div id="journal" inert></div></div></div></div><footer hidden>${['Авто','Спереди','Сзади','Сверху','Демо','Салон','Мотор','Багажник'].map((l,i)=>'<button aria-pressed="'+(i===0)+'">'+l+'</button>').join('')}</footer><button id="check" hidden aria-expanded="false" aria-controls="panel">Проверка сценариев</button>
-<section id="panel" hidden>
+<div id="drawer"><div id="navigator" inert></div><div id="combined" inert></div><div id="journal" inert></div></div></div></div><footer hidden>${['Авто','Спереди','Сзади','Сверху','Демо','Салон','Мотор','Багажник'].map((l,i)=>'<button aria-pressed="'+(i===0)+'">'+l+'</button>').join('')}</footer>
+<div id="lab" inert><div><button id="check" aria-expanded="false" aria-controls="panel">Проверка сценариев</button>
+<section id="panel">
 <p>Тест приборки и 3D · Без команд машине</p>
 <div class="grid">${Object.entries(scenarios).map(([k,name])=>'<label>'+name+'<input type="checkbox" role="switch" name="'+k+'"></label>').join('')}</div>
 <label class="pace" hidden>Скорость<input type="range" min="5" max="30" step="5" value="25" aria-label="Скорость, км/ч"><output>25 км/ч</output></label>
@@ -1620,11 +1630,10 @@ footer{padding-top:10px}
 <div role="group" aria-label="Время стоянки"><b>Стоянка</b><button data-hours="0">До 1 ч</button><button data-hours="3">От 1 ч</button><button data-hours="27">От 24 ч</button></div>
 </div>
 <div class="actions"><button id="wheel" aria-pressed="false">Колесо</button><button id="clear">Сбросить тест</button></div>
-</section>
+</section></div></div>
 </ha-card>`
 this.instruments=el.querySelector('#cockpit')
 const changeView=el.querySelector('#viewKey')
-const pref=()=>'q5l.virtual.'+this.entityPrefix
 const nav=el.querySelector('#navigator'),views=el.querySelector('#views')
 const choices=[...views.children]
 this.configureMap=cfg=>{
@@ -1699,13 +1708,8 @@ this.observeLayout=()=>{
  this.updateLayout()
 }
 const cycle=()=>this.modes[(this.modes.indexOf(this.instrumentView)+1)%this.modes.length]
-this.applyView=n=>{
- if(n==null){
-  n=this.options?.initial_view
-  if(!n)try{n=Number(localStorage.getItem(pref()))}catch{}
- }else{
-  if(!this.preview)try{localStorage.setItem(pref(),String(n))}catch{}
- }
+this.applyView=(n=this.options.initial_view)=>{
+ if(n===4&&this.instrumentView!==4)this.beforeDiagnostics=this.instrumentView
  this.instrumentView=n=this.modes.includes(n)?n:1
  this.drawer.classList.toggle('open',n>=3)
  this.instruments.classList.toggle('compact',n!==1)
@@ -1714,7 +1718,7 @@ this.applyView=n=>{
  panels.forEach((el,i)=>el.toggleAttribute('inert',n!==i+3))
  choices.forEach((b,i)=>b.setAttribute('aria-pressed',String(n===i+1)))
  const label=['крупные шкалы','компактные шкалы','карту','диагностику','журнал'][cycle()-1]
- changeView.setAttribute('aria-label','Приборная панель · показать '+label)
+ changeView.setAttribute('aria-label','Приборная панель · показать '+label+(this.modes.includes(4)?' · удерживать для переключения диагностики':''))
  changeView.setAttribute('aria-describedby','cockpit')
  // Disconnect the journal to suspend its 30 s history poll, retaining pagination.
  clearTimeout(this.depart)
@@ -1728,8 +1732,12 @@ this.applyView=n=>{
  this.observeLayout()
 }
 choices.forEach((b,i)=>b.onclick=()=>this.applyView(i+1))
-changeView.onclick=()=>this.applyView(cycle())
+const toggleDiagnostics=()=>{
+ if(this.modes.includes(4))this.applyView(this.instrumentView===4?this.beforeDiagnostics||1:4)
+}
 this.c=el.querySelector('canvas');this.mode=0
+this.model=el.querySelector('#model')
+this.lab=el.querySelector('#lab')
 this.cameras=el.querySelector('footer')
 this.btn=[...this.cameras.querySelectorAll('button')]
 this.check=el.querySelector('#check')
@@ -1752,35 +1760,34 @@ el.querySelector('#clear').onclick=()=>this.testMode(true)
 this.inputs.forEach(b=>b.onchange=()=>this.change(b.name,b.checked))
 this.range.oninput=()=>{this.sim.speed=+this.range.value;this.syncTest()}
 this.wheel.onclick=()=>{this.fade();this.select(this.mode===8?0:8);this.start()}
-this.btn.forEach((b,i)=>b.onclick=()=>{
+const cameraAction=i=>{
  if(i!==this.mode&&(i>=5||this.mode>=5))this.fade()
  const stop=this.demo&&i===4
  if(i===4&&this.sim)this.testMode(false)
  this.endDemo()
  if(i===4&&!stop){
+  this.select(0)
   this.btn[4].textContent='Стоп'
   this.demoStart=this.t
   this.demo=true
+  this.model.setAttribute('aria-pressed','true')
  }else if(!stop){
   this.select(i)
   if(this.sim&&i===6)this.change('hood',true)
   if(this.sim&&i===7)this.change('gate',true)
  }
  this.start()
-})
+}
+this.btn.forEach((b,i)=>b.onclick=()=>cameraAction(i))
+// The renderer can swap its canvas on reconnect. Keep gestures on the button.
+this.cancelPress=[
+ bindPress(changeView,()=>this.applyView(cycle()),toggleDiagnostics),
+ bindPress(this.model,()=>cameraAction(4),()=>{
+  if(!this.preview||this.options.show_tests)this.testMode(!this.sim)
+ })
+]
 el.addEventListener('webglcontextlost',e=>{if(e.target!==this.c)return;e.preventDefault();this.stop();this.request?.abort();this.request=null;this.r?.dispose();this.r=null},true)
 el.addEventListener('webglcontextrestored',e=>{if(e.target===this.c&&this.visible)this.init()},true)
-this.c.title='Нажми на переднее колесо для увеличения'
-el.addEventListener('click',e=>{
- if(e.target!==this.c||this.demo||!this.r)return
- const b=this.c.getBoundingClientRect()
- const x=(e.clientX-b.left)/b.width,y=(e.clientY-b.top)/b.height
- if(this.mode===8){this.endDemo();this.start()}
- else if(this.a&&this.mode<=1&&this.a[8]<.1&&this.a[9]<.1&&x>.35&&x<.62&&y>.52&&y<.94){
-  this.select(8);this.start()
- }else return
- this.fade()
-})
 this.t=0;this.dist=0;this.v=0
 this.sizeObserver=new ResizeObserver(()=>this.size())
 this.watch=new IntersectionObserver(([e])=>{this.visible=e.isIntersecting;if(this.visible){this.init();this.size()}else this.stop()})
@@ -1814,12 +1821,18 @@ status(){
  this.mode===8?'Осмотр · Колесо':this.mode>=5?'Осмотр · '+this.btn[this.mode].textContent:d?.label||''
  tag.style.setProperty('--dot',s?'#1767bd':d?.lost?'#c48128':d?.values[5]?'#547199':'#23836b')
 }
+syncLab(){
+ const on=!!this.sim
+ this.lab.inert=!on&&!(this.preview&&this.options?.show_tests)
+ this.panel.hidden=this.preview&&!on
+ this.model.setAttribute('aria-expanded',String(on))
+ this.check.setAttribute('aria-expanded',String(on))
+ this.check.textContent=on?'Вернуться к данным HA':'Проверка сценариев'
+}
 testMode(on){
  if(this.mode>=5)this.fade()
  this.sim=on?{speed:25,season:this.weather?.season??0,el:this.weather?.elevation>8?31:this.weather?.elevation>-7?1:-22,hours:0}:null
- this.panel.hidden=!on
- this.check.setAttribute('aria-expanded',String(on))
- this.check.textContent=on?'Вернуться к данным HA':'Проверка сценариев'
+ this.syncLab()
  this.endDemo()
  if(on)this.syncTest()
  else this.start()
@@ -1856,11 +1869,15 @@ syncTest(){
  this.status()
  this.start()
 }
-endDemo(){this.demo=false;this.btn[4].textContent='Демо';this.select(this.options?.camera||0)}
+endDemo(){
+ this.demo=false
+ this.model.setAttribute('aria-pressed','false')
+ this.btn[4].textContent='Демо'
+ this.select(this.options?.camera||0)
+}
 select(i){
  this.mode=i
 
- this.c.title=i===8?"Вернуться к машине":"Нажми на переднее колесо для увеличения"
  this.btn.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
  this.wheel?.setAttribute('aria-pressed',String(i===8))
  this.status()
@@ -1870,6 +1887,8 @@ get preview(){return this._preview===true}
 set preview(value){
  const editing=value===true
  if(editing===this.preview)return
+ this.cancelPress.forEach(cancel=>cancel())
+ if(this.sim)this.testMode(false)
  this._preview=editing
  this.syncControls()
  if(!editing){this.endDemo();this.start()}
@@ -1878,8 +1897,11 @@ get editMode(){return this.preview}
 set editMode(value){this.preview=value}
 syncControls(){
  this.cameras.hidden=!this.preview
- this.check.hidden=!this.preview||!this.options?.show_tests
- if(this.check.hidden&&this.sim)this.testMode(false)
+ if(this.preview){
+  if(this.lab.previousElementSibling!==this.cameras)this.cameras.after(this.lab)
+  if(!this.options?.show_tests&&this.sim)this.testMode(false)
+ }else if(this.lab.nextElementSibling!==this.drawer)this.drawer.before(this.lab)
+ this.syncLab()
 }
 getCardSize(){return (this.preview?9:8)+([0,0,0,6,9,7][this.instrumentView]||0)}
 setConfig(c){
@@ -1890,9 +1912,16 @@ setConfig(c){
  const same=keep&&prev.initial_view===o.initial_view
  this.options=o;this.entityPrefix=o.prefix
  this.shadowRoot.querySelector('header strong').textContent=o.name
- this.c.setAttribute('aria-label',o.name+' в 3D')
+ this.model.setAttribute('aria-label',o.name+' в 3D · демо · удерживать для проверки сценариев')
+ if(!keep){
+  this.cancelPress.forEach(cancel=>cancel())
+  this.sim=null
+  this.endDemo()
+  this.beforeDiagnostics=null
+  this.instrumentView=null
+ }
  this.syncControls()
- if(!keep||prev.camera!==o.camera)this.select(o.camera)
+ if(keep&&prev.camera!==o.camera)this.select(o.camera)
  this.configureMap(o.route_map)
  this.configurePanels({...o,cards:diagnostics(o)})
  this.applyView(same?this.instrumentView:undefined)
@@ -1996,7 +2025,6 @@ async init(){
   const {c,r,timer}=spare
   clearTimeout(timer);spare=null
   this.watch.unobserve(this.c);this.sizeObserver.unobserve(this.c)
-  c.title=this.c.title
   this.c.replaceWith(c);this.c=c;this.r=r
   this.sizeObserver.observe(c);this.watch.observe(c)
   this.request=null;msg.textContent='';this.size()
@@ -2020,7 +2048,14 @@ connectedCallback(){
  this.wake=setTimeout(refreshClock,60040-Date.now()%60000)
  this.observeLayout()
  this.sizeObserver.observe(this.c);this.watch.observe(this.c)}
-disconnectedCallback(){this.layoutObserver.disconnect();clearTimeout(this.depart);this.cover?.remove();this.cover=null;clearTimeout(this.wake);this.ha=null;this.parking=null;this.sig=null;this.sim=null;this.panel.hidden=true;this.check.setAttribute('aria-expanded','false');this.check.textContent='Проверка сценариев';this.endDemo();this.stop();this.visible=false;this.sizeObserver.disconnect();this.watch.disconnect();this.stash();if(this.request)this.free=setTimeout(()=>{this.request?.abort();this.request=null},3000)}
+disconnectedCallback(){
+ this.cancelPress.forEach(cancel=>cancel())
+ this.layoutObserver.disconnect();clearTimeout(this.depart);this.cover?.remove();this.cover=null
+ clearTimeout(this.wake);this.ha=null;this.parking=null;this.sig=null;this.sim=null
+ this.syncLab();this.endDemo();this.stop();this.visible=false
+ this.sizeObserver.disconnect();this.watch.disconnect();this.stash()
+ if(this.request)this.free=setTimeout(()=>{this.request?.abort();this.request=null},3000)
+}
 size(){if(!this.c.clientWidth||!this.c.clientHeight)return;let d=min(this.options?.resolution||3,devicePixelRatio||1,1600/max(1,this.c.clientWidth));this.r?.resize(max(1,Math.round(this.c.clientWidth*d)),max(1,Math.round(this.c.clientHeight*d)));this.start()}
 stop(){cancelAnimationFrame(this.rafId);this.rafId=0;this.last=0}
 start(){if(this.isConnected&&this.data&&this.r&&this.visible&&!this.rafId)this.rafId=requestAnimationFrame(t=>this.tick(t))}

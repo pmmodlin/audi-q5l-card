@@ -12,6 +12,9 @@ test('Auto-select only a unique vehicle, keep scenario switches off',()=>{
  states['binary_sensor.other_driver_door']={}
  assert.equal(defaultConfig({states}).prefix,'audi')
  assert.equal(resolveConfig().show_tests,false)
+ assert.equal(resolveConfig().initial_view,1)
+ assert.equal(resolveConfig({initial_view:0}).initial_view,1)
+ assert.equal(resolveConfig({initial_view:2}).initial_view,2)
 })
 
 test('Resolve replacements without changing Home Assistant data',()=>{

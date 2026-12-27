@@ -30,7 +30,7 @@ export function resolveConfig(c={}){
  return {
   name:String(c.name||'Audi Q5L'),prefix,ids,overrides,tracker,
   oled:choice(c.oled,[1,2,3,4],3),camera:choice(c.camera,[0,1,2,3,5],0),
-  initial_view:choice(c.initial_view,[1,2,3,4,5],0),resolution:choice(c.resolution,[1,1.5,2,3],3),
+  initial_view:choice(c.initial_view,[1,2,3,4,5],1),resolution:choice(c.resolution,[1,1.5,2,3],3),
   season:choice(c.season,[0,1,2,3],null),light:choice(c.light,[31,1,-22],null),
   snow:c.snow!==false,lightHours:light,deepHours:Math.max(light+1,bounded(c.snow_deep_after,1,720,24)),
   show_tests:c.show_tests===true, tank_capacity:bounded(c.tank_capacity,1,250,null),
