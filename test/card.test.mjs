@@ -6,6 +6,10 @@ import {createHash} from 'node:crypto'
 import {defaultConfig, resolveConfig, mappedStates, configureClimate, diagnostics} from '../src/config.js'
 import {rearLights} from '../src/oled.js'
 
+import {Object3D,Vector3} from 'three'
+import {hinges,setBeam} from '../src/door-lights.js'
+import {zoomFrame} from '../src/zoom.js'
+
 test('Auto-select only a unique vehicle, keep scenario switches off',()=>{
  const states={'binary_sensor.example_driver_door':{}}
  assert.equal(defaultConfig({states}).prefix,'example')
@@ -82,4 +86,38 @@ test('Packaged model is self-contained and matches the cache digest',()=>{
  assert.ok([...gltf.images,...gltf.buffers].every(v=>!v.uri))
  assert.ok(gltf.asset.copyright.includes('CC BY-NC-SA 4.0'))
  assert.ok(readFileSync('dist/audi-q5l-card.js','utf8').includes(createHash('sha256').update(b).digest('base64')))
+})
+
+test('Each beam follows its own hinge, clears the sill and faces its viewer',()=>{
+ const beams=new Float32Array(16)
+ const glb=gunzipSync(readFileSync('dist/q5l-s20.bin'))
+ const {nodes}=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)))
+ for(const [i,name] of ['FL','RL','FR','RR'].entries()){
+  const door=new Object3D(),side=i<2?1:-1
+  door.position.fromArray(nodes.find(n=>n.name==='Door_'+name).translation)
+  const update=f=>{
+   door.rotation.y=hinges[i]*f
+   return setBeam(beams,i,door,new Vector3(-side*(i%2?.11:.142),-.36,i%2?-.37:-.55),f)
+  }
+  assert.equal(update(0),0)
+  assert.ok(update(.07)>0&&update(.07)<1)
+  update(.65)
+  const before=beams[4*i]
+  assert.equal(update(1),1)
+  assert.ok(side*beams[4*i]>1.1&&side*(beams[4*i]-before)>0)
+  assert.equal(beams[4*i+3],1)
+  assert.ok(Math.abs(Math.cos(beams[4*i+2])-side)<1e-6)
+ }
+ for(let i=0;i<8;i++)assert.ok(Math.abs(beams[i]-(i%4===0?-1:1)*beams[i+8])<1e-6||i%4===2)
+ setBeam(beams,1,null,null,0)
+ assert.deepEqual([3,7,11,15].map(i=>beams[i]),[1,0,1,1])
+})
+
+test('Zoom preserves its anchor, follows a two-finger pan and stays bounded',()=>{
+ const frame=zoomFrame(null,2,.75,.25)
+ assert.deepEqual(frame,{scale:2,x:.375,y:.125})
+ assert.deepEqual(zoomFrame(frame,1,.65,.25,-.1,0),{scale:2,x:.425,y:.125})
+ assert.equal(zoomFrame(frame,.5,.75,.25),null)
+ assert.equal(zoomFrame(frame,.01,0,0).scale,.7)
+ assert.deepEqual(zoomFrame(frame,100,1,0,-1,1),{scale:4,x:.75,y:0})
 })

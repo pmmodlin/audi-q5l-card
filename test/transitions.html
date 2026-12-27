@@ -61,7 +61,7 @@ function checkLayout(n){
 
 // Use deterministic heights and isolate transitions from network and WebGL.
 const style=document.createElement('style')
-style.textContent='canvas{display:none}#navigator{height:320px}#combined{height:470px}#journal{height:610px}'
+style.textContent='canvas{display:none}#model{aspect-ratio:1.78}#navigator{height:320px}#combined{height:470px}#journal{height:610px}'
 root.append(style)
 async function checkPresses(){
  const model=get('#model'),cluster=get('#viewKey'),lab=get('#lab')
@@ -75,6 +75,23 @@ async function checkPresses(){
   pointer(button,'pointerup')
   button.click() // Some hosts also deliver a click after a long touch.
  }
+ const rect=model.getBoundingClientRect()
+ const finger=(type,id,x)=>model.dispatchEvent(new PointerEvent(type,{
+  bubbles:true,pointerType:'touch',pointerId:id,isPrimary:id===1,button:0,
+  clientX:rect.left+x,clientY:rect.top+rect.height/2
+ }))
+ finger('pointerdown',1,70)
+ finger('pointerdown',2,140)
+ finger('pointermove',2,210)
+ await wait(550)
+ finger('pointerup',2,210)
+ finger('pointerup',1,70)
+ model.click()
+ check(card.zoom?.scale===2&&!card.orbit&&!card.demo&&!card.sim,'Два пальца вызвали лишнее действие')
+ model.dispatchEvent(new WheelEvent('wheel',{deltaY:110,clientX:rect.left+140,clientY:rect.top+45}))
+ check(card.zoom.scale<2&&card.zoom.scale>1,'Колесо не изменило масштаб')
+ model.dispatchEvent(new KeyboardEvent('keydown',{key:'0'}))
+ check(!card.zoom,'Масштаб не сбросился')
  model.click()
  check(card.demo&&!card.sim,'Демо не запущено')
  model.click()
@@ -218,7 +235,7 @@ async function run(){
  }
  await Promise.all(drawer.getAnimations().map(a=>a.finished))
  check(!drawer.offsetHeight&&get('#views [aria-pressed=true]')===buttons[1],'Ошибка быстрых переходов')
- result.textContent='Пройдено · 15 ракурсов, вращение, два меню, жесты, сброс, редактор, '+samples+' проверок координат, восемь переходов по высоте и быстрые нажатия'
+ result.textContent='Пройдено · 15 ракурсов, масштаб, вращение, два меню, жесты, сброс, редактор, '+samples+' проверок координат, восемь переходов по высоте и быстрые нажатия'
 }
 run().catch(e=>{result.textContent='Ошибка · '+e.message;console.error(e)})
 </script>

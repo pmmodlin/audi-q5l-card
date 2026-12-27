@@ -1,3 +1,5 @@
+import {bindZoom,zoomFrame} from './zoom.js'
+import {doorLamps, slides, roadLighting} from './door-lights.js'
 import { rearLights } from './oled.js'
 import { bindPress } from './press.js'
 import { cameras, resolveConfig, mappedStates, configureClimate, defaultConfig, diagnostics } from './config.js'
@@ -380,6 +382,7 @@ async function engine(canvas,signal){
  `
 
  const woods=grove()
+ const beams=new Float32Array(16),slideMap=slides(T)
  const street=new T.Mesh(new T.PlaneGeometry(244,244),new T.MeshStandardMaterial({map:asphalt,roughness:.89,color:0xebebeb}))
  asphalt.repeat.set(244/3,244/3)
  street.rotation.x=-PI/2;street.position.y=loadHeight-.00012;street.receiveShadow=true;scene.add(street)
@@ -387,7 +390,9 @@ async function engine(canvas,signal){
   uniforms(s)
   s.vertexShader='varying vec2 qr;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nqr=position.xy;')
   s.uniforms.beamPower=headlights
-  s.fragmentShader=roadBeam+'uniform float qSeason,qClock,qTravel,qLight,qAmber; varying vec2 qr;\n'+noise+air+distant+s.fragmentShader.replace('#include <map_fragment>',`
+  s.uniforms.doorSlides={value:slideMap}
+  s.uniforms.doorBeams={value:beams}
+  s.fragmentShader=roadLighting+roadBeam+'uniform float qSeason,qClock,qTravel,qLight,qAmber; varying vec2 qr;\n'+noise+air+distant+s.fragmentShader.replace('#include <map_fragment>',`
    #include <map_fragment>
    vec2 k=vec2(qr.x,qr.y-qTravel);
    float ax=abs(k.x),p=qN(k*3.),swirl=qN(k*vec2(14.,2.8));
@@ -479,6 +484,7 @@ async function engine(canvas,signal){
      float trans=(1.-.82*exp(-3.85*dot(overhang,overhang)))*(1.-.98*exp(-radius2*radius2))*(1.-.59*exp(-radius2*.34));
      gl_FragColor.rgb*=mix(1.,trans,.88+.09*qLight);
     }
+    gl_FragColor.rgb+=doorLight(vec2(qr.x,-qr.y),qLight,grain);
    `)
  }
  function texture(n,draw){
@@ -655,6 +661,24 @@ async function engine(canvas,signal){
    }else{
     m.onBeforeCompile=shader=>{
      orig(shader);shader.uniforms.qInside=lightLevel
+     if(m.name==='Int_Leather'){
+      // Reuse the red pixels on each door. The static trim shares this material.
+      shader.vertexShader='varying float edgeLamp;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+       #include <begin_vertex>
+       edgeLamp=smoothstep(.0,.135,abs(modelMatrix[2].x));
+      `)
+      shader.fragmentShader='varying float edgeLamp;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>',`
+       #include <emissivemap_fragment>
+       vec3 loc=vec3(abs(qp.x),qp.y,qp.z);
+       float warn=step(length(loc-vec3(.157,-.178,-.942)),.039)+step(length(loc-vec3(.133,-.107,-.700)),.032);
+       float lensRed=smoothstep(.015,.095,diffuseColor.r-1.42*max(diffuseColor.g,diffuseColor.b));
+       float redLevel=edgeLamp*warn*lensRed;
+       totalEmissiveRadiance+=vec3(1.,.001,.003)*redLevel;
+      `).replace('#include <colorspace_fragment>',`
+       #include <colorspace_fragment>
+       gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.046,.078),redLevel);
+      `)
+     }
      shader.fragmentShader='uniform float qInside;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>',`
       #include <emissivemap_fragment>
       float dash=exp(-abs(qp.y-.95)*82.)*smoothstep(.38,.50,qp.z)*(1.-smoothstep(.66,.78,qp.z));
@@ -674,6 +698,7 @@ async function engine(canvas,signal){
  }
  const shade=glowTexture([[0,1],[.5,.9],[.75,.48],[1,0]])
  const glow=glowTexture([[0,1],[.1,.76],[.32,.2],[.62,.06],[1,0]])
+ const illuminateDoors=doorLamps(T,doors,glow,beams)
  function plane(w,h,x,z,map,col,opacity){
   let p=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map,color:col,opacity,transparent:true,depthWrite:false,toneMapped:false}))
   p.rotation.x=-PI/2;p.position.set(x,loadHeight+.002,z);p.renderOrder=-2;scene.add(p);return p
@@ -717,7 +742,7 @@ async function engine(canvas,signal){
  // Recover sharp environment detail lost to the low-resolution roughness atlas.
  const sharp={value:null}
  let currentSky=null
- env={dispose(){currentSky?.baked.dispose();currentSky?.skyTex.dispose()}}
+ env={dispose(){slideMap.dispose();currentSky?.baked.dispose();currentSky?.skyTex.dispose()}}
  for(const m of [mats.Paint,mats.Windows]){
   const paint=m===mats.Paint
   m.customProgramCacheKey=()=>paint?'lacquer7':'tint7'
@@ -1145,16 +1170,16 @@ async function engine(canvas,signal){
   mats.Paint.envMapIntensity=.81+.36*(1-day)
 
  }
- function render(a,t,d,mode,w={winter:false,day:1,amber:0,depth:0,elevation:41,azimuth:160},still=false,oled=3,orbit){
+ function render(a,t,d,mode,w={winter:false,day:1,amber:0,depth:0,elevation:41,azimuth:160},still=false,oled=3,orbit,zoom){
   const seat=seats[mode]
   const [fl,rl,fr,rr,trunk,lit,run,drive,top,rear,inside,bonnet]=a
   lighting(w,t,d,drive,lit)
   steam.visible=run>.01&&!seat
   exhaust.opacity=.42*run*(1-drive*.57)
   const animated=flakes.visible||steam.visible
-  const key=still&&animated&&season!==2?[mode,orbit?.az,orbit?.el,oled,...a,d,w.depth,previousSun].join('|'):''
+  const key=still&&animated&&season!==2?[mode,orbit?.az,orbit?.el,orbit?.blend,zoom?.scale,zoom?.x,zoom?.y,oled,...a,d,w.depth,previousSun].join('|'):''
   if(key&&key===cached)return paint(key,true)
-  doors.forEach((o,i)=>o.rotation.y=rad*[-58,-56,58,56][i]*a[i])
+  illuminateDoors(a,w.day)
   hood.rotation.x=-54*rad*bonnet;gate.rotation.x=68*rad*trunk
   for(let [w,q] of wheels)w.quaternion.setFromAxisAngle(xAxis,d/.36875).multiply(q)
   let pose=[fl,rl,fr,rr,trunk,bonnet].map(x=>Math.round(x*48)).join(',')
@@ -1235,7 +1260,12 @@ async function engine(canvas,signal){
    camera.up.set(0,1,0)
    camera.fov=2*Math.atan(span/(2*r))/rad
   }
-  dome.position.copy(camera.position);camera.updateProjectionMatrix()
+  dome.position.copy(camera.position)
+  if(zoom){
+   const {width,height}=canvas
+   camera.setViewOffset(width,height,width*zoom.x,height*zoom.y,width/zoom.scale,height/zoom.scale)
+  }else if(camera.view?.enabled)camera.clearViewOffset()
+  else camera.updateProjectionMatrix()
   paint(key,animated)
  }
  return {dispose,render,resize(w,h){if(canvas.width!==w||canvas.height!==h){cached="";renderer.setSize(w,h,false)}camera.aspect=w/h}}
@@ -1557,8 +1587,8 @@ button,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #model,#viewKey{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #model{position:relative;display:block;padding:0!important;margin:46px 0 0;width:100%;border-radius:0;background:transparent}
 @media(max-width:540px){#model{margin-top:42px}}
-#model{touch-action:pan-y pinch-zoom;cursor:grab}
-#model[aria-expanded=true]{touch-action:pinch-zoom}
+#model{touch-action:pan-y;cursor:grab}
+#model[aria-expanded=true]{touch-action:none}
 #model:active{cursor:grabbing}
 #model:focus-visible{outline:2px solid #78bcff;outline-offset:-3px}
 #model canvas,small{pointer-events:none}
@@ -1668,7 +1698,7 @@ footer{padding-top:10px}
 #combined>*+*{border-left:1px solid #8892a233}
 @container(max-width:680px){#combined{grid-template-columns:minmax(0,1fr)}#combined>*+*{border:0;border-top:1px solid #8892a233}}
 
-</style><ha-card><header><strong>Audi Q5L</strong><span role="status"></span></header><button id="model" type="button" aria-pressed="false" aria-expanded="false" aria-controls="panel" title="Перетащить — повернуть, нажать — демо, удерживать — проверка сценариев"><canvas aria-hidden="true"></canvas></button><small></small>
+</style><ha-card><header><strong>Audi Q5L</strong><span role="status"></span></header><button id="model" type="button" aria-pressed="false" aria-expanded="false" aria-controls="panel" title="Колесо или два пальца — масштаб, перетащить — повернуть, нажать — демо, удерживать — проверка сценариев"><canvas aria-hidden="true"></canvas></button><small></small>
 <div id="lab" inert><div><button id="check" aria-expanded="false" aria-controls="panel">Проверка сценариев</button>
 <section id="panel">
 <p>Тест приборки и 3D · Без команд машине</p>
@@ -1820,7 +1850,7 @@ el.querySelector('#clear').onclick=()=>this.testMode(true)
 this.inputs.forEach(b=>b.onchange=()=>this.change(b.name,b.checked))
 this.range.oninput=()=>{this.sim.speed=+this.range.value;this.syncTest()}
 const cameraAction=i=>{
- if(this.orbit||(i!==this.mode&&(i>=5||this.mode>=5)))this.fade()
+ if(this.zoom||this.orbit||(i!==this.mode&&(i>=5||this.mode>=5)))this.fade()
  const stop=this.demo&&i===4
  if(i===4&&this.sim)this.testMode(false)
  this.endDemo()
@@ -1841,14 +1871,21 @@ this.btn.forEach((b,i)=>b.onclick=()=>cameraAction(i))
 for(const b of this.angles)b.onclick=()=>{
  if(!this.sim)return
  const i=Number(b.dataset.camera)
- cameraAction(i===this.mode&&!this.orbit?0:i)
+ cameraAction(i===this.mode&&!this.orbit&&!this.zoom?0:i)
 }
 // The renderer can swap its canvas on reconnect. Keep gestures on the button.
 this.cancelPress=[
  bindPress(changeView,()=>{if(this.modes.length>1)this.applyView(cycle())},toggleViews),
  bindPress(this.model,()=>cameraAction(4),()=>{
   if(!this.preview||this.options.show_tests)this.testMode(!this.sim)
- },(dx,dy)=>this.rotateView(dx,dy),()=>!!this.sim)
+ },(dx,dy)=>this.rotateView(dx,dy),()=>!!this.sim),
+ bindZoom(this.model,(factor,x,y,dx=0,dy=0)=>{
+  const box=this.model.getBoundingClientRect()
+  if(!box.width||!box.height)return
+  const u=x==null ? .5 : (x-box.left)/box.width,v=y==null ? .5 : (y-box.top)/box.height
+  this.zoom=factor?zoomFrame(this.zoom,factor,u,v,dx/box.width,dy/box.height):null
+  this.start()
+ })
 ]
 el.addEventListener('webglcontextlost',e=>{if(e.target!==this.c)return;e.preventDefault();this.stop();this.request?.abort();this.request=null;this.r?.dispose();this.r=null},true)
 el.addEventListener('webglcontextrestored',e=>{if(e.target===this.c&&this.visible)this.init()},true)
@@ -1866,7 +1903,7 @@ rotateView(dx,dy){
   for(const b of [...this.angles,...this.btn])b.setAttribute('aria-pressed','false')
  }
  const o=this.orbit,inside=!!seats[this.mode]
- const scale=(inside?120:200)/max(1,this.model.clientWidth)
+ const scale=(inside?120:200)/max(1,this.model.clientWidth)/max(1,this.zoom?.scale||1)
  o.az=(o.az+dx*scale*(inside?1:-1))%360
  o.el=min(inside?70:90,max(inside?-75:1,o.el+dy*scale))
  o.blend=min(1,o.blend+Math.hypot(dx,dy)*scale/32)
@@ -1911,7 +1948,7 @@ syncLab(){
  this.check.textContent=on?'Вернуться к данным HA':'Проверка сценариев'
 }
 testMode(on){
- if(this.orbit||this.mode>=5)this.fade()
+ if(this.zoom||this.orbit||this.mode>=5)this.fade()
  this.sim=on?{speed:25,season:this.weather?.season??0,el:this.weather?.elevation>8?31:this.weather?.elevation>-7?1:-22,hours:0}:null
  this.syncLab()
  this.endDemo()
@@ -1957,6 +1994,7 @@ endDemo(){
  this.select(this.options?.camera||0)
 }
 select(i){
+ this.zoom=null
  this.orbit=null
  this.mode=i
 
@@ -1990,7 +2028,7 @@ setConfig(c){
  const same=keep&&prev.initial_view===o.initial_view
  this.options=o;this.entityPrefix=o.prefix
  this.shadowRoot.querySelector('header strong').textContent=o.name
- this.model.setAttribute('aria-label',o.name+' в 3D · демо · перетащить для поворота · удерживать для проверки сценариев')
+ this.model.setAttribute('aria-label',o.name+' в 3D · демо · перетащить для поворота · масштаб колесом или двумя пальцами · удерживать для проверки сценариев')
  if(!keep){
   this.cancelPress.forEach(cancel=>cancel())
   this.sim=null
@@ -2188,7 +2226,7 @@ if(this.depth!==w.depth){
  moving=true
 }
 w.depth=w.winter?this.depth:0
-try{this.r.render(this.a,this.t,this.dist,this.mode,w,!moving&&!this.v&&!this.a[7],this.options?.oled,this.orbit)}
+try{this.r.render(this.a,this.t,this.dist,this.mode,w,!moving&&!this.v&&!this.a[7],this.options?.oled,this.orbit,this.zoom)}
 catch(e){this.shadowRoot.querySelector('small').textContent='Ошибка 3D · '+e.message;this.stop();console.error(e);return}
 if(this.demo||moving||this.a[6]||this.a[7]||this.v||w.season!==1)this.start()
 else this.last=0}
