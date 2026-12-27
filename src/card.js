@@ -1317,6 +1317,10 @@ function dashboardArt(){
   <rect x="-49" y="14" width="98" height="4.6" fill="#999799"/><rect data-field="fuelBar" x="-49" y="14" width="98" height="4.6" fill="#fffbf2"/>
   <path d="M-24.5 14v5M0 14v5M24.5 14v5" stroke="#171618"/><text y="34" data-field="fuelMissing" font-size="12"></text>
  </g>`
+ // Independent SVG viewports. Translate each tile directly between its two
+ // centres, without scaling the screen (or counter-moving its status strip).
+ const tile=(name,x,y,w,h,nx,ny)=>`<svg class="tile ${name}" viewBox="${x-w/2} ${y-h/2} ${w} ${h}"
+  style="left:${(x-w/2)/8}%;top:${(y-h/2)*100/286}%;width:${w/8}%;--dx:${(nx-x)*100/w}%;--dy:${(ny-y)*100/h}%">`
  return `<button id="viewKey" type="button" title="Переключить вид приборной панели">
  <span id="cockpit" role="img" aria-label="Приборная панель Audi">
  <svg class="face" viewBox="0 0 800 286">
@@ -1335,21 +1339,28 @@ function dashboardArt(){
  </svg>
  <svg class="display" viewBox="0 0 800 286">
  <g class="largeDials">${fuel(162,138)}</g>
- <g class="smallDials">
+ <g class="compactArt">
  <path class="fuelPlate" d="M69 56L112 32H192Q197 32 197 38L201 151L190 162Q144 122 98 162L82 151Z" fill="url(#fuelPlate)" stroke="#c6c3bb" stroke-width="1.1"/>
- <g class="fuelGauge">${fuel(137,90)}</g>
- <g transform="translate(497 0)"><g class="enginePanel">
- <svg x="-59" y="106" width="118" height="70" viewBox="58 82 706 420" overflow="hidden" style="mix-blend-mode:screen;filter:contrast(1.09)">
+ <svg x="438" y="106" width="118" height="70" viewBox="58 82 706 420" overflow="hidden" style="mix-blend-mode:screen;filter:contrast(1.09)">
   <defs><clipPath id="clusterCarShape" clipPathUnits="userSpaceOnUse"><path d="M68 345L73 312L81 292Q95 252 126 237L214 209Q210 190 229 179Q246 168 260 176L313 124Q332 105 371 102Q520 81 635 98Q677 102 697 148L723 209Q741 222 746 254Q769 286 745 385Q741 432 711 431L685 409L605 436Q588 498 565 494L546 468L520 454L127 444L72 421Z"/></clipPath></defs>
   <image clip-path="url(#clusterCarShape)" id="carMini" width="802" height="518" href="${mini}"/>
  </svg>
+ </g>
+ </svg>
+ ${tile('fuelGauge',137,100,128,64,284,94)}
+ ${fuel(137,90)}
+ </svg>
+ ${tile('enginePanel',497,199,144,60,514,92)}
+ <g transform="translate(497 0)">
  <g stroke="#fff9ee" fill="none" stroke-width="1.65" transform="translate(-56 181)"><path d="M0 7h4l3-3h7l3 3h2v7h-3l-2-2H8l-1 2H4V7M10 4V1M6 1h8M1 5v8"/></g>
  <text x="56" y="195" text-anchor="end" font-size="14" data-field="temperature"></text>
  <rect x="-56" y="199" width="112" height="4.8" fill="#858485"/><rect x="-56" y="199" width="112" height="4.8" fill="#fff9ed" data-field="heatBar"/>
  <path d="M-42 199v5M-14 199v5M14 199v5M42 199v5" stroke="#111113"/>
  ${[60,90,120,150].map((n,i)=>'<text x="'+(-42+28*i)+'" y="217" font-size="12.2">'+n+'</text>').join('')}
- </g></g></g>
- <g transform="translate(254 36)"><g class="annunciators">
+ </g>
+ </svg>
+ <svg class="statusStrip" viewBox="0 0 800 64">
+ <g class="annunciators" transform="translate(254 36)">
   <g data-field="lights" transform="translate(10 -14)" fill="none" stroke="#90ff62" stroke-width="1.6"><path d="M-3 -4Q-9 0-3 4H-2V-4ZM3 -4Q9 0 3 4H2V-4ZM-6 -4l-4 -2M-7 0h-4M-6 4l-4 2M6 -4l4 -2M7 0h4M6 4l4 2"/></g>
   <g data-field="brake" transform="translate(87 -14)" color="#ff394b"><path d="M-9-7Q-15 0-9 7M9-7Q15 0 9 7" fill="none" stroke="currentColor" stroke-width="1.7"/><circle r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><text fill="currentColor" y="5" font-size="14" font-weight="650">P</text></g>
   <g class="demoOnly" transform="translate(219 -14)" fill="none" stroke="#ffe555" stroke-width="2.1"><path d="M-6 -7Q-12 0-6 6H6Q12 0 6-7M0-5V1M0 3V5M-6 8H6"/></g>
@@ -1362,7 +1373,9 @@ function dashboardArt(){
   <text x="177" y="17" font-size="13" data-field="statusText"></text>
   <path d="M242 5h7v14h-7ZM244 17h3M252 17h1M252 14h2M252 11h3M252 8h4M252 5h5" stroke="currentColor" fill="none"/>
   <path data-field="gps" d="M278 4L272 19L278 15L284 19Z" fill="none" stroke-width="1.2" stroke="currentColor"/>
- </g></g>
+ </g>
+ </svg>
+ <svg class="display" viewBox="0 0 800 286">
  <g class="dateBlock">
   <text x="400" y="103" font-size="17">Дата и время</text>
   <rect x="311" y="109" width="178" height="1" fill="url(#fadeLine)"/>
@@ -1373,6 +1386,8 @@ function dashboardArt(){
   <text x="400" y="169" font-size="17" data-field="day"></text>
   <text x="400" y="190" font-size="17" data-field="date"></text>
  </g>
+ </svg>
+ ${tile('readings',400,254,400,64,400,153)}
  <path class="baseLine" d="M268 231H532" stroke="#faf5eb" stroke-width="1.4"/>
  <g font-size="17" font-weight="550">
   <g class="baseL">
@@ -1533,13 +1548,6 @@ footer{padding-top:10px}
 #views button:before{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(transparent 25%,#da113322);opacity:0;transition:opacity .25s}
 #views button[aria-pressed=true]:before{opacity:1}
 #navigator{font:13px/1.45 system-ui;text-align:center}
-/* Keep fixed SVG anchors separate from CSS transitions in WebKit. */
-#cockpit :is(.annunciators,.enginePanel){transform:translateY(0)}
-#cockpit.navigation .annunciators{transform:translateY(119px)}
-#cockpit.navigation .fuelGauge{transform:translate(164px,106px)}
-#cockpit.navigation .enginePanel{transform:translateY(5px)}
-#cockpit.navigation .baseL text,#cockpit.navigation .baseR text{font-size:19px}
-
 #viewKey{display:block;width:100%;margin:0;padding:0!important;background:#040406;border-radius:0;line-height:0;cursor:pointer}
 #viewKey:focus-visible{outline:2px solid #78bcff;outline-offset:-3px}
 #cockpit{display:block;width:100%;aspect-ratio:800/286;color:#fffaf4;fill:currentColor;text-anchor:middle;font:500 16px system-ui,sans-serif;font-variant-numeric:tabular-nums;user-select:none;pointer-events:none}
@@ -1550,28 +1558,29 @@ footer{padding-top:10px}
 #cockpit rect[data-field]{transform-box:fill-box;transform-origin:left center;transition:transform .5s}
 #cockpit:not(.simulation) .demoOnly{display:none}
 #cluster{--glide:460ms cubic-bezier(.37,0,.28,1)}
-/* Keep the SVG viewport fixed. The compositor moves the instruments and tray
-   together, independent of the layout updates needed for the card below. */
+/* All five layouts share the same 800 x 286 coordinate system. */
 #viewKey{position:relative;overflow:hidden;height:0;padding-bottom:35.75%!important}
-#cockpit{position:absolute;top:0;left:0;transform-origin:50% 0;transform:translate3d(0,0,0) scale(1)}
-#cockpit.navigation{transform:translate3d(0,-51.0078%,0) scale(1.17647)}
-#tray{position:relative;transform:translateY(0);transition:transform var(--glide),margin-bottom var(--glide)}
-#viewKey.short+#tray{transform:translateY(-12.5147cqw);margin-bottom:-12.5147%}
-#cockpit,#cockpit :is(.dateBlock,.baseL,.baseR,.baseLine,.annunciators,.fuelGauge,.enginePanel){transition:transform var(--glide),opacity .26s}
+#cockpit{position:absolute;top:0;left:0}
+#cockpit .statusStrip{position:absolute;top:0;left:0;width:100%}
+#tray{position:relative;transform:translate3d(0,0,0);transition:transform var(--glide),margin-bottom var(--glide)}
+#viewKey.short+#tray{transform:translate3d(0,-12.5147cqw,0);margin-bottom:-12.5147%}
+#cockpit .tile{position:absolute;transform-origin:center;transform:translate3d(0,0,0) scale(1);transition:transform var(--glide)}
+#cockpit.navigation .tile{transform:translate3d(var(--dx),var(--dy),0) scale(1.17647)}
+#cockpit :is(.baseL,.baseR,.baseLine){transition:transform var(--glide)}
 #cockpit :is(.largeDials,.smallDials){transition:transform var(--glide),opacity .18s linear .14s}
 #cockpit.compact .largeDials,#cockpit:not(.compact) .smallDials{opacity:0}
-#cockpit :is(.dateBlock,.fuelGauge,.fuelPlate,.enginePanel,.enginePanel svg),#cockpit g.largeDials>g:last-child{transition:transform var(--glide),opacity .18s .3s}
+#cockpit :is(.dateBlock,.compactArt,.fuelGauge,.enginePanel),#cockpit g.largeDials>g:last-child{transition:transform var(--glide),opacity .18s .3s}
 #cockpit .dial>g>text{transition:opacity .15s .26s}
 #cockpit.compact .dial.largeDials>g>text,#cockpit:not(.compact) .dial.smallDials>g>text{opacity:0;transition:opacity .13s}
-#cockpit.navigation :is(.dateBlock,.fuelPlate,.enginePanel svg),#cockpit:not(.compact) :is(.fuelGauge,.fuelPlate,.enginePanel),#cockpit.compact g.largeDials>g:last-child{opacity:0;transition:transform var(--glide),opacity .11s}
-/* 256-unit tiles centred at (162,147) and (638,147). Compact moves each
-   centre 18 units out and 56 down, regardless of the viewport density. */
-.dial{position:absolute;width:32%;top:6.64336%;transform-origin:center;transform:translate(0,0) scale(1)}
-.tach{left:4.25%;--shift:-7.03125%}
-.speed{right:4.25%;--shift:7.03125%}
-.compact .dial{transform:translate(var(--shift),21.875%) scale(.509)}
+#cockpit.navigation :is(.dateBlock,.compactArt),#cockpit:not(.compact) :is(.fuelGauge,.compactArt,.enginePanel),#cockpit.compact g.largeDials>g:last-child{opacity:0;transition:transform var(--glide),opacity .11s}
+/* Centres in screen units: (162,147) -> (144,203) or (100,93), mirrored on the right. */
+.dial{position:absolute;width:32%;top:6.64336%;transform-origin:center;transform:translate3d(0,0,0) scale(1)}
+.tach{left:4.25%;--shift:-7.03125%;--outer:-24.21875%}
+.speed{right:4.25%;--shift:7.03125%;--outer:24.21875%}
+.compact .dial{transform:translate3d(var(--shift),21.875%,0) scale(.509)}
+.navigation .dial{transform:translate3d(var(--outer),-21.09375%,0) scale(.599)}
 #cockpit .baseLine{transform-origin:400px 231px}
-#drawer{position:relative;height:0;overflow:hidden;overflow:clip;background:#101116;transition:height var(--glide)}
+#drawer{position:relative;contain:layout paint;height:0;overflow:hidden;overflow:clip;background:#101116;transition:height var(--glide)}
 #drawer>*{position:absolute;inset:0 0 auto;min-width:0;display:flow-root;opacity:1;transform:translateY(0);transition:opacity .26s ease-out .09s,transform var(--glide)}
 #drawer>[inert]{pointer-events:none;opacity:0;visibility:hidden;transform:translateY(7px);transition:opacity .17s ease-in,transform .25s,visibility 0s .17s}
 #drawer:not(.open)>[inert]{transition:opacity .32s ease-in,transform var(--glide),visibility 0s .32s}
