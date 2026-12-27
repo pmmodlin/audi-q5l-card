@@ -1,10 +1,11 @@
 // Keep native button activation for a tap, keyboard or assistive technology.
 // A hold (or a cancelled drag) can still be followed by a browser click.
-export function bindPress(button,tap,hold){
- let down,timer,consume=false
+export function bindPress(button,tap,hold,drag,allowVerticalTouch){
+ let down,timer,consume=false,dragging=false
  function clear(){
   clearTimeout(timer)
   down=null
+  dragging=false
  }
  function cancel(){
   if(down)consume=true
@@ -23,13 +24,25 @@ export function bindPress(button,tap,hold){
   if(e.isTrusted&&e.pointerType==='mouse')button.setPointerCapture(e.pointerId)
   timer=setTimeout(()=>{
    consume=true
+   clear()
    if(button.isConnected&&!button.ownerDocument.hidden)hold()
   },500)
  })
  button.addEventListener('pointermove',e=>{
   // WebKit can also deliver hover updates while the pointer is captured.
   if(e.pointerType==='mouse'&&!(e.buttons&1))return
-  if(down?.pointerId===e.pointerId&&moved(e))cancel()
+  if(down?.pointerId!==e.pointerId)return
+  if(!dragging){
+   if(!moved(e))return
+   if(!drag)return cancel()
+   // Some WebViews deliver a move before cancelling a native page scroll.
+   if(e.pointerType==='touch'&&!allowVerticalTouch?.()&&
+     Math.abs(e.clientY-down.clientY)>Math.abs(e.clientX-down.clientX))return cancel()
+   clearTimeout(timer)
+   consume=dragging=true
+  }
+  drag(e.clientX-down.clientX,e.clientY-down.clientY)
+  down=e
  })
  button.addEventListener('pointerup',e=>{
   if(down?.pointerId!==e.pointerId)return

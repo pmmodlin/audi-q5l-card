@@ -17,6 +17,13 @@ test('Auto-select only a unique vehicle, keep scenario switches off',()=>{
  assert.equal(resolveConfig({initial_view:2}).initial_view,2)
 })
 
+test('Allow exterior and cabin presets on startup without opening the hood or tailgate',()=>{
+ for(const camera of [0,1,2,3,5,9,10,11,12,13,14,15]){
+  assert.equal(resolveConfig({camera}).camera,camera)
+ }
+ for(const camera of [4,6,7,8,16])assert.equal(resolveConfig({camera}).camera,0)
+})
+
 test('Resolve replacements without changing Home Assistant data',()=>{
  const states={'sensor.example_rpm':{state:'0'},'sensor.demo':{state:'910'}}
  const o=resolveConfig({prefix:'example',entities:{rpm:'sensor.demo'},fuel_percent:'sensor.aux_fuel_percent'})

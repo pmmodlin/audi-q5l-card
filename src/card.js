@@ -1,6 +1,6 @@
 import { rearLights } from './oled.js'
 import { bindPress } from './press.js'
-import { resolveConfig, mappedStates, configureClimate, defaultConfig, diagnostics } from './config.js'
+import { cameras, resolveConfig, mappedStates, configureClimate, defaultConfig, diagnostics } from './config.js'
 import mini from './mini.webp'
 import './map.js'
 import './journal.js'
@@ -9,6 +9,19 @@ import './diagnostics.js'
 
 // Audi Q5L FY • Ddiaz Design / Racing Master, GM25 • adapted rig and materials CC BY-NC-SA 4.0
 const {min,max,sin,cos,PI}=Math, rad=PI/180
+const fixedAzimuth={9:0,10:180,11:90,12:-90}
+const testCameras=[...cameras,[6,'Мотор'],[7,'Багажник'],[8,'Колесо']]
+// Camera eye in metres, then heading and pitch in degrees and horizontal half-FOV tangent.
+const seats={
+ 5:[0,1.30,-.165,0,-21.06,1.2],
+ 13:[.365,1.28,.025,-9,-17,1.08],
+ 14:[-.365,1.28,.025,12,-16,1.08],
+ 15:[0,1.31,-1.055,0,-13,1.23]
+}
+function exteriorAngles(mode,top,rear,side){
+ if(mode in fixedAzimuth)return [fixedAzimuth[mode],5]
+ return [(37.5+102.5*rear)*(1-top)+90*top,(3.28+1.24*rear+3*side)*(1-top)+90*top]
+}
 // Cache a single verified, unpacked GLB. The expected digest is also the
 // revision check. The fixed, private key bounds storage across updates.
 let pending,spare
@@ -290,6 +303,10 @@ async function engine(canvas,signal){
     float dx=position.x;
     float z=mod(position.z-qTravel+104.,208.)-104.;
     float dist=length(vec2(dx,z)-cameraPosition.xz);
+    // Keep roadside billboards behind the car as the camera crosses the verge.
+    vec2 eye=cameraPosition.xz;
+    float along=dot(vec2(dx,z),eye)/max(1.,length(eye));
+    float fade=smoothstep(3.,7.,length(eye))*smoothstep(-2.,1.,along);
     vec3 base=vec3(dx,-.033-height*.022,z);
     vec2 side=normalize(vec2(cameraPosition.z-z,dx-cameraPosition.x));
     base.xz+=side*(uv.x-.5)*height*spec.y;
@@ -298,7 +315,7 @@ async function engine(canvas,signal){
     gl_Position=projectionMatrix*mvPosition;
     treeUV=(vec2(mod(spec.x,4.),floor(spec.x/4.))+vec2(uv.x,1.-uv.y))/vec2(4.,2.);
     treeUV.y=1.-treeUV.y;
-    mist=vec4(dist,spec.z,uv.y,layer);
+    mist=vec4(mix(dist,100.,fade),spec.z,uv.y,layer);
    `)
    s.fragmentShader=common+air+s.fragmentShader.replace('#include <map_fragment>',`
     float farT=smoothstep(12.,77.,mist.x);
@@ -1128,13 +1145,14 @@ async function engine(canvas,signal){
   mats.Paint.envMapIntensity=.81+.36*(1-day)
 
  }
- function render(a,t,d,mode,w={winter:false,day:1,amber:0,depth:0,elevation:41,azimuth:160},still=false,oled=3){
+ function render(a,t,d,mode,w={winter:false,day:1,amber:0,depth:0,elevation:41,azimuth:160},still=false,oled=3,orbit){
+  const seat=seats[mode]
   const [fl,rl,fr,rr,trunk,lit,run,drive,top,rear,inside,bonnet]=a
   lighting(w,t,d,drive,lit)
-  steam.visible=run>.01&&mode!==5
+  steam.visible=run>.01&&!seat
   exhaust.opacity=.42*run*(1-drive*.57)
   const animated=flakes.visible||steam.visible
-  const key=still&&animated&&season!==2?[mode,oled,...a,d,w.depth,previousSun].join('|'):''
+  const key=still&&animated&&season!==2?[mode,orbit?.az,orbit?.el,oled,...a,d,w.depth,previousSun].join('|'):''
   if(key&&key===cached)return paint(key,true)
   doors.forEach((o,i)=>o.rotation.y=rad*[-58,-56,58,56][i]*a[i])
   hood.rotation.x=-54*rad*bonnet;gate.rotation.x=68*rad*trunk
@@ -1150,38 +1168,64 @@ async function engine(canvas,signal){
   mats.DashBoard.emissiveIntensity=.07+inside*1.91
   lightLevel.value=inside;mats.Azure.emissiveIntensity=inside*1.52
   cabin.intensity=inside*.67;cabinRear.intensity=inside*.39
-  let side=max(fl,rl,fr,rr),az=(37.5+102.5*rear)*(1-top)+90*top,el=(3.28+1.24*rear+3*side)*(1-top)+90*top
+  const side=max(fl,rl,fr,rr)
+  let [az,el]=exteriorAngles(mode,top,rear,side)
   let cx=.29*(max(fl,rl)-max(fr,rr))*(1-top),cy=.899-.031*rear+.142*trunk+.14*bonnet,cz=(.29-.5*rear-.14*rear*trunk-.105*run)*(1-top)
   let span=max((4.92+side*.85+rear*.56+trunk*.45)/camera.aspect,2.62+.51*rear+.46*trunk+.58*bonnet+.28*side)
   span=span*(1-top)+top*max((5.5+.72*trunk)/camera.aspect,2.92+1.65*side)
+  if(mode in fixedAzimuth){
+   const profile=Math.abs(az)===90
+   cx=0;cz=profile?-.27*trunk:0
+   cy=(profile?.87:.747)+.23*max(trunk,bonnet)
+   const width=profile?5.56+.76*trunk:2.96+1.64*side
+   span=max(width/camera.aspect,(profile?2.45:2.52)+.62*max(trunk,bonnet))
+  }
   if(mode===6){az=14;el=33;cy=.95;cz=1.55;cx=0;span=max(3.36/camera.aspect,2.56)}
   if(mode===7){az=167;el=12;cy=1.11;cz=-1.87;cx=0;span=max(3.55/camera.aspect,2.93)}
+  if(orbit&&!seat){
+   az=orbit.az;el=orbit.el
+   // Project the car onto the view plane. Ease out of the preset framing
+   // over the first part of the drag to avoid a jump at the drag threshold.
+   const profile=Math.abs(sin(az*rad)),front=Math.abs(cos(az*rad))
+   const length=5.56+.76*trunk,width=2.92+1.64*side
+   const high=2.42+.69*max(trunk,bonnet)
+   const fit=max((length*profile+width*front*.76)/camera.aspect,
+    high*cos(el*rad)+(length*front+width*profile)*sin(el*rad))
+   const f=orbit.blend
+   cx*=1-f;cz+=(-.27*trunk-cz)*f
+   cy+=(.87-.12*front*cos(el*rad)+.22*max(trunk,bonnet)-cy)*f
+   span+=(fit-span)*f
+  }
   az*=rad;el*=rad
   const glare=lit*Math.pow(max(0,cos(az)*cos(el)),2.2)
   for(const [pair,tail,stop,lower] of lamps){
    for(const halo of pair){
-    halo.visible=glare>.001&&mode!==5&&mode!==8
+    halo.visible=glare>.001&&!seat&&mode!==8
     halo.material.opacity=glare*(.88+.77*(1-w.day))
    }
    const facing=max(0,-cos(az))
    for(let i=0;i<4;i++){
     const spot=tail[i]
     spot.material.opacity=power[i]*facing*(.49-.22*w.day)
-    spot.visible=spot.material.opacity>.001&&mode!==5
+    spot.visible=spot.material.opacity>.001&&!seat
    }
    lower.material.opacity=lo*facing*.32
    stop.material.opacity=(upper+lo*.83)*(.09+.13*(1-w.day))
-   lower.visible=lo>.001&&mode!==5
-   stop.visible=upper+lo>.001&&mode!==5
+   lower.visible=lo>.001&&!seat
+   stop.visible=upper+lo>.001&&!seat
   }
   // Back away at the same framing to keep both lamp housings visible.
   // Keep the precipitation fade relative to the original orbit.
-  const overhead=mode<5?top:0
+  const overhead=orbit&&!seat?sin(el)**4:mode<5?top:0
   const dolly=climate.qDolly.value=(24-10.72)*overhead*overhead
   camera.near=.018+.12*overhead*overhead
   if(mode===8){camera.position.set(2.77,.68,1.92);camera.lookAt(.905,.383,1.475);camera.fov=27}
-  else if(mode===5){
-   camera.position.set(0,1.30,-.165);camera.lookAt(0,.938,.775);camera.fov=2*Math.atan(1.2/camera.aspect)/rad
+  else if(seat){
+   const [x,y,z,heading,pitch,width]=seat
+   const yaw=(orbit?.az??heading)*rad,tilt=(orbit?.el??pitch)*rad
+   camera.position.set(x,y,z)
+   camera.lookAt(x+sin(yaw)*cos(tilt),y+sin(tilt),z+cos(yaw)*cos(tilt))
+   camera.fov=2*Math.atan(width/camera.aspect)/rad
   }else{
    const r=10.72+dolly
    camera.position.set(cx+r*cos(el)*sin(az),cy+r*sin(el),cz+r*cos(el)*cos(az))
@@ -1513,29 +1557,37 @@ button,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #model,#viewKey{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #model{position:relative;display:block;padding:0!important;margin:46px 0 0;width:100%;border-radius:0;background:transparent}
 @media(max-width:540px){#model{margin-top:42px}}
+#model{touch-action:pan-y pinch-zoom;cursor:grab}
+#model[aria-expanded=true]{touch-action:pinch-zoom}
+#model:active{cursor:grabbing}
 #model:focus-visible{outline:2px solid #78bcff;outline-offset:-3px}
 #model canvas,small{pointer-events:none}
 #lab{display:grid;grid-template-rows:1fr;transition:grid-template-rows .32s ease,opacity .22s}
 #lab>div{overflow:hidden;min-height:0}
 #lab[inert]{grid-template-rows:0fr;visibility:hidden;opacity:0;transition:grid-template-rows .32s ease,opacity .2s,visibility 0s .32s}
-#tray #lab>div{background:#e1e6ec;color:#18222d}
+#lab>div{background:#e1e6ec;color:#18222d}
+#angles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-bottom:10px}
+#angles button{min-height:36px;padding:5px 2px;background:#ffffffa8}
+#angles button[aria-pressed=true]{background:#1767bd}
+@container(max-width:540px){#angles{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){#lab,#lab[inert]{transition:none}}
 #check{border-radius:0;background:transparent;display:flex;align-items:center;justify-content:center;gap:8px;min-height:40px;width:calc(100% - 24px);margin:0 12px;border-top:1px solid #2937441a;color:#32485f;font-weight:600}
 #check:after{content:'';width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
 #check[aria-expanded=true]{color:#145893}
 #check[aria-expanded=true]:after{transform:translateY(2px) rotate(225deg)}
 #panel{padding:0 10px 12px;font:500 12px/1.2 system-ui}
 #panel p{font-size:11px;text-align:center;margin:0 0 10px;color:#46586a}
-.grid,.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
 .grid label,.pace{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 10px;min-height:40px;border-radius:12px;background:#ffffff8c;cursor:pointer}
 .grid input{appearance:none;-webkit-appearance:none;flex:none;margin:0;width:32px;height:19px;border-radius:20px;background:#a0acba;transition:background .16s;cursor:pointer}
 .grid input:before{content:'';display:block;width:15px;height:15px;border-radius:50%;background:white;margin:2px;box-shadow:0 1px 3px #16283a38;transition:transform .16s}
 .grid input:checked{background:#1767bd}
 .grid input:checked:before{transform:translateX(13px)}
 .grid label:has(input:checked){background:#e2f0ff;color:#0a488e}
-.pace,.actions{margin-top:6px}
+.pace,#clear{margin-top:6px}
 .pace input{flex:1;min-width:0;accent-color:#1767bd}
 output{min-width:54px;text-align:right;font-variant-numeric:tabular-nums}
-.actions button{min-height:36px}
+#clear{width:100%;min-height:36px}
 @container(max-width:325px){.grid label{font-size:11px;padding:0 6px}}
 @container(min-width:625px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .weather{display:grid;gap:4px;padding-top:8px}
@@ -1547,8 +1599,9 @@ output{min-width:54px;text-align:right;font-variant-numeric:tabular-nums}
 #cluster{contain:layout paint;display:flow-root;overflow:hidden;overflow:clip;background:#040406;color:#fafafa}
 footer{padding-top:10px}
 #views{display:flex;justify-content:center;gap:0;border-top:1px solid #ffffff15;background:linear-gradient(#131419,#090a0d)}
-#views button{position:relative;flex:1 1 auto;padding:0 2px!important;white-space:nowrap;min-width:0;font:550 clamp(11px,3.35cqw,13px)/1.2 system-ui;min-height:44px;max-width:158px;border-radius:0;color:#b8c0cb;background:none}
-@container(max-width:305px){#views{flex-wrap:wrap}#views button{flex-basis:33%}}
+#views button{position:relative;flex:1 1 0;padding:0 2px!important;white-space:nowrap;min-width:0;font:550 clamp(11px,3.35cqw,13px)/1.2 system-ui;min-height:44px;border-radius:0;color:#b8c0cb;background:none}
+@media(prefers-reduced-motion:no-preference){#views button:not([hidden]){animation:revealTabs .21s ease-out}}
+@keyframes revealTabs{from{opacity:0}to{opacity:1}}
 #views button:focus-visible{outline:2px solid #78bcff;outline-offset:-2px}
 #combined,#journal{background:#101116;color:#f6f7fa;--primary-text-color:#f6f7fa;--secondary-text-color:#b9c3cf;--primary-color:#7dc3ff;--ha-card-background:#101116;--ha-card-border-width:0px;--ha-card-border-radius:0px;--ha-card-box-shadow:none;--success-color:#4bc987;--error-color:#ff696e;--warning-color:#ffb655}
 #journal{font:14px/1.45 system-ui}
@@ -1615,13 +1668,11 @@ footer{padding-top:10px}
 #combined>*+*{border-left:1px solid #8892a233}
 @container(max-width:680px){#combined{grid-template-columns:minmax(0,1fr)}#combined>*+*{border:0;border-top:1px solid #8892a233}}
 
-</style><ha-card><header><strong>Audi Q5L</strong><span role="status"></span></header><button id="model" type="button" aria-pressed="false" aria-expanded="false" aria-controls="panel" title="Нажать — демо, удерживать — проверка сценариев"><canvas aria-hidden="true"></canvas></button><small></small><div id="cluster">${dashboardArt()}
-<div id="tray"><div id="views" role="group" aria-label="Вид приборной панели" hidden>
-<button>Шкалы</button><button>Компакт</button><button>Карта</button><button>Диагностика</button><button>Журнал</button></div>
-<div id="drawer"><div id="navigator" inert></div><div id="combined" inert></div><div id="journal" inert></div></div></div></div><footer hidden>${['Авто','Спереди','Сзади','Сверху','Демо','Салон','Мотор','Багажник'].map((l,i)=>'<button aria-pressed="'+(i===0)+'">'+l+'</button>').join('')}</footer>
+</style><ha-card><header><strong>Audi Q5L</strong><span role="status"></span></header><button id="model" type="button" aria-pressed="false" aria-expanded="false" aria-controls="panel" title="Перетащить — повернуть, нажать — демо, удерживать — проверка сценариев"><canvas aria-hidden="true"></canvas></button><small></small>
 <div id="lab" inert><div><button id="check" aria-expanded="false" aria-controls="panel">Проверка сценариев</button>
 <section id="panel">
 <p>Тест приборки и 3D · Без команд машине</p>
+<div id="angles" role="group" aria-label="Ракурс автомобиля">${testCameras.map(([id,label])=>`<button type="button" data-camera="${id}" aria-pressed="false">${label}</button>`).join('')}</div>
 <div class="grid">${Object.entries(scenarios).map(([k,name])=>'<label>'+name+'<input type="checkbox" role="switch" name="'+k+'"></label>').join('')}</div>
 <label class="pace" hidden>Скорость<input type="range" min="5" max="30" step="5" value="25" aria-label="Скорость, км/ч"><output>25 км/ч</output></label>
 <div class="weather">
@@ -1629,8 +1680,12 @@ footer{padding-top:10px}
 <div role="group" aria-label="Освещение"><b>Свет</b><button data-el="31">День</button><button data-el="1">Закат</button><button data-el="-22">Ночь</button></div>
 <div role="group" aria-label="Время стоянки"><b>Стоянка</b><button data-hours="0">До 1 ч</button><button data-hours="3">От 1 ч</button><button data-hours="27">От 24 ч</button></div>
 </div>
-<div class="actions"><button id="wheel" aria-pressed="false">Колесо</button><button id="clear">Сбросить тест</button></div>
+<button id="clear">Сбросить тест</button>
 </section></div></div>
+<div id="cluster">${dashboardArt()}
+<div id="tray"><div id="views" role="group" aria-label="Вид приборной панели">
+<button>Шкалы</button><button>Компакт</button><button>Карта</button><button>Диагностика</button><button>Журнал</button></div>
+<div id="drawer"><div id="navigator" inert></div><div id="combined" inert></div><div id="journal" inert></div></div></div></div><footer hidden>${['Авто','Под углом','Сзади ¾','Сверху','Демо','Салон','Мотор','Багажник'].map((l,i)=>'<button aria-pressed="'+(i===0)+'">'+l+'</button>').join('')}</footer>
 </ha-card>`
 this.instruments=el.querySelector('#cockpit')
 const changeView=el.querySelector('#viewKey')
@@ -1670,12 +1725,10 @@ this.configurePanels=c=>{
  this.logCfg=c.journal?.type==='custom:audi-activity-card'?c.journal:null
  this.logCard=null
  journal.replaceChildren()
- const enabled=[true,true,!!this.mapCfg,!!this.childConfigs.length,!!this.logCfg]
- this.modes=choices.map((b,i)=>{
-  b.hidden=!enabled[i]
-  return i+1
- }).filter(n=>enabled[n-1])
- views.hidden=this.modes.length===2
+ this.mainViews=this.mapCfg?[1,2,3]:[1,2]
+ this.detailViews=[]
+ if(this.childConfigs.length)this.detailViews.push(4)
+ if(this.logCfg)this.detailViews.push(5)
 }
 const mountLog=cfg=>{
  if(!this.logCard){
@@ -1709,16 +1762,23 @@ this.observeLayout=()=>{
 }
 const cycle=()=>this.modes[(this.modes.indexOf(this.instrumentView)+1)%this.modes.length]
 this.applyView=(n=this.options.initial_view)=>{
- if(n===4&&this.instrumentView!==4)this.beforeDiagnostics=this.instrumentView
- this.instrumentView=n=this.modes.includes(n)?n:1
+ const details=n>=4&&this.detailViews.length>0
+ this.modes=details?this.detailViews:this.mainViews
+ this.instrumentView=n=this.modes.includes(n)?n:this.modes[0]
+ if(!details)this.lastMain=n
+ views.setAttribute('aria-label',details?'Данные автомобиля':'Вид приборной панели')
+ choices.forEach((b,i)=>{
+  b.hidden=!this.modes.includes(i+1)
+  b.setAttribute('aria-pressed',String(n===i+1))
+ })
  this.drawer.classList.toggle('open',n>=3)
  this.instruments.classList.toggle('compact',n!==1)
  this.instruments.classList.toggle('navigation',n>=3)
  changeView.classList.toggle('short',n>=3)
  panels.forEach((el,i)=>el.toggleAttribute('inert',n!==i+3))
- choices.forEach((b,i)=>b.setAttribute('aria-pressed',String(n===i+1)))
  const label=['крупные шкалы','компактные шкалы','карту','диагностику','журнал'][cycle()-1]
- changeView.setAttribute('aria-label','Приборная панель · показать '+label+(this.modes.includes(4)?' · удерживать для переключения диагностики':''))
+ const hint=details?' · удерживать для возврата к приборам':this.detailViews.length?' · удерживать для просмотра данных автомобиля':''
+ changeView.setAttribute('aria-label','Приборная панель'+(this.modes.length>1?' · показать '+label:'')+hint)
  changeView.setAttribute('aria-describedby','cockpit')
  // Disconnect the journal to suspend its 30 s history poll, retaining pagination.
  clearTimeout(this.depart)
@@ -1731,9 +1791,9 @@ this.applyView=(n=this.options.initial_view)=>{
  if(n===5)mountLog(this.logCfg)
  this.observeLayout()
 }
-choices.forEach((b,i)=>b.onclick=()=>this.applyView(i+1))
-const toggleDiagnostics=()=>{
- if(this.modes.includes(4))this.applyView(this.instrumentView===4?this.beforeDiagnostics||1:4)
+choices.forEach((b,i)=>b.onclick=()=>{if(!b.hidden)this.applyView(i+1)})
+const toggleViews=()=>{
+ if(this.detailViews.length)this.applyView(this.instrumentView>=4?this.lastMain||1:this.detailViews[0])
 }
 this.c=el.querySelector('canvas');this.mode=0
 this.model=el.querySelector('#model')
@@ -1754,14 +1814,13 @@ for(const b of this.choices)b.onclick=()=>{
  if(key==='season'&&v!==0)s.hours=0
  this.syncTest()
 }
-this.wheel=el.querySelector('#wheel')
+this.angles=[...this.panel.querySelectorAll('[data-camera]')]
 this.check.onclick=()=>this.testMode(!this.sim)
 el.querySelector('#clear').onclick=()=>this.testMode(true)
 this.inputs.forEach(b=>b.onchange=()=>this.change(b.name,b.checked))
 this.range.oninput=()=>{this.sim.speed=+this.range.value;this.syncTest()}
-this.wheel.onclick=()=>{this.fade();this.select(this.mode===8?0:8);this.start()}
 const cameraAction=i=>{
- if(i!==this.mode&&(i>=5||this.mode>=5))this.fade()
+ if(this.orbit||(i!==this.mode&&(i>=5||this.mode>=5)))this.fade()
  const stop=this.demo&&i===4
  if(i===4&&this.sim)this.testMode(false)
  this.endDemo()
@@ -1779,18 +1838,39 @@ const cameraAction=i=>{
  this.start()
 }
 this.btn.forEach((b,i)=>b.onclick=()=>cameraAction(i))
+for(const b of this.angles)b.onclick=()=>{
+ if(!this.sim)return
+ const i=Number(b.dataset.camera)
+ cameraAction(i===this.mode&&!this.orbit?0:i)
+}
 // The renderer can swap its canvas on reconnect. Keep gestures on the button.
 this.cancelPress=[
- bindPress(changeView,()=>this.applyView(cycle()),toggleDiagnostics),
+ bindPress(changeView,()=>{if(this.modes.length>1)this.applyView(cycle())},toggleViews),
  bindPress(this.model,()=>cameraAction(4),()=>{
   if(!this.preview||this.options.show_tests)this.testMode(!this.sim)
- })
+ },(dx,dy)=>this.rotateView(dx,dy),()=>!!this.sim)
 ]
 el.addEventListener('webglcontextlost',e=>{if(e.target!==this.c)return;e.preventDefault();this.stop();this.request?.abort();this.request=null;this.r?.dispose();this.r=null},true)
 el.addEventListener('webglcontextrestored',e=>{if(e.target===this.c&&this.visible)this.init()},true)
 this.t=0;this.dist=0;this.v=0
 this.sizeObserver=new ResizeObserver(()=>this.size())
 this.watch=new IntersectionObserver(([e])=>{this.visible=e.isIntersecting;if(this.visible){this.init();this.size()}else this.stop()})
+}
+rotateView(dx,dy){
+ if(!this.orbit){
+  if(this.demo){this.endDemo();this.select(0)}
+  if(this.mode>=6&&this.mode<=8){this.fade();this.select(this.mode===7?2:1)}
+  const seat=seats[this.mode],a=this.a||[]
+  const [az,el]=seat?seat.slice(3):exteriorAngles(this.mode,a[8]||0,a[9]||0,max(...a.slice(0,4),0))
+  this.orbit={az,el,blend:0}
+  for(const b of [...this.angles,...this.btn])b.setAttribute('aria-pressed','false')
+ }
+ const o=this.orbit,inside=!!seats[this.mode]
+ const scale=(inside?120:200)/max(1,this.model.clientWidth)
+ o.az=(o.az+dx*scale*(inside?1:-1))%360
+ o.el=min(inside?70:90,max(inside?-75:1,o.el+dy*scale))
+ o.blend=min(1,o.blend+Math.hypot(dx,dy)*scale/32)
+ this.start()
 }
 fade(){
  const c=this.c
@@ -1818,11 +1898,12 @@ status(){
  if(this.demo)return
  this.refreshDials()
  tag.textContent=s?'Тест · '+(s.drive?s.speed+' км/ч':s.run?'Мотор запущен':s.unlock?'Без охраны':'Под охраной'):
- this.mode===8?'Осмотр · Колесо':this.mode>=5?'Осмотр · '+this.btn[this.mode].textContent:d?.label||''
+ seats[this.mode]?'Салон · '+cameras.find(([id])=>id===this.mode)[1]:this.mode===8?'Осмотр · Колесо':this.mode>=5&&this.mode<=7?'Осмотр · '+this.btn[this.mode].textContent:d?.label||''
  tag.style.setProperty('--dot',s?'#1767bd':d?.lost?'#c48128':d?.values[5]?'#547199':'#23836b')
 }
 syncLab(){
  const on=!!this.sim
+ this.cameras.hidden=!this.preview||on
  this.lab.inert=!on&&!(this.preview&&this.options?.show_tests)
  this.panel.hidden=this.preview&&!on
  this.model.setAttribute('aria-expanded',String(on))
@@ -1830,7 +1911,7 @@ syncLab(){
  this.check.textContent=on?'Вернуться к данным HA':'Проверка сценариев'
 }
 testMode(on){
- if(this.mode>=5)this.fade()
+ if(this.orbit||this.mode>=5)this.fade()
  this.sim=on?{speed:25,season:this.weather?.season??0,el:this.weather?.elevation>8?31:this.weather?.elevation>-7?1:-22,hours:0}:null
  this.syncLab()
  this.endDemo()
@@ -1841,7 +1922,7 @@ change(k,v){
  const s=this.sim
  if(!s)return
  s[k]=v
- if(k==='tail'&&v&&this.mode!==2&&this.mode!==3&&!s.gate){
+ if(k==='tail'&&v&&!this.orbit&&this.mode===0&&!s.gate){
   this.fade();this.select(2)
   this.c.scrollIntoView?.({block:'center',behavior:'smooth'})
  }
@@ -1876,10 +1957,11 @@ endDemo(){
  this.select(this.options?.camera||0)
 }
 select(i){
+ this.orbit=null
  this.mode=i
 
  this.btn.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
- this.wheel?.setAttribute('aria-pressed',String(i===8))
+ for(const b of this.angles)b.setAttribute('aria-pressed',String(i===Number(b.dataset.camera)))
  this.status()
 }
 // HA sets preview on the card element, independently of setConfig.
@@ -1896,11 +1978,7 @@ set preview(value){
 get editMode(){return this.preview}
 set editMode(value){this.preview=value}
 syncControls(){
- this.cameras.hidden=!this.preview
- if(this.preview){
-  if(this.lab.previousElementSibling!==this.cameras)this.cameras.after(this.lab)
-  if(!this.options?.show_tests&&this.sim)this.testMode(false)
- }else if(this.lab.nextElementSibling!==this.drawer)this.drawer.before(this.lab)
+ if(this.preview&&!this.options?.show_tests&&this.sim)this.testMode(false)
  this.syncLab()
 }
 getCardSize(){return (this.preview?9:8)+([0,0,0,6,9,7][this.instrumentView]||0)}
@@ -1912,12 +1990,12 @@ setConfig(c){
  const same=keep&&prev.initial_view===o.initial_view
  this.options=o;this.entityPrefix=o.prefix
  this.shadowRoot.querySelector('header strong').textContent=o.name
- this.model.setAttribute('aria-label',o.name+' в 3D · демо · удерживать для проверки сценариев')
+ this.model.setAttribute('aria-label',o.name+' в 3D · демо · перетащить для поворота · удерживать для проверки сценариев')
  if(!keep){
   this.cancelPress.forEach(cancel=>cancel())
   this.sim=null
   this.endDemo()
-  this.beforeDiagnostics=null
+  this.lastMain=1
   this.instrumentView=null
  }
  this.syncControls()
@@ -2076,8 +2154,8 @@ speed=u>19&&u<23?27:0
 this.refreshDials({drive:speed>0,speed,run:u>1&&u<23.4})
 target=[+(u>1&&u<4||u>12&&u<15),+(u>2&&u<4.4||u>12&&u<15),+(u>11.5&&u<15.2),+(u>11.6&&u<15),+(u>6.7&&u<9),+(u<23.6),+(u>1&&u<23.4),+(speed>0),+(u>11.5&&u<15.2),+(u>4.5&&u<10.1),+(u<23.6),+(u>24&&u<28)]
 }}
-if(this.mode){target[8]=+(this.mode===3);target[9]=+(this.mode===2||this.mode===7)
-if(!this.sim&&this.mode>=5&&this.mode!==8){
+if(this.mode||this.orbit){target[8]=+(this.mode===3);target[9]=+(this.mode===2||this.mode===7)
+if(!this.sim&&(seats[this.mode]||this.mode===6||this.mode===7)){
  target[10]=1
  if(this.mode===6)target[11]=1
  if(this.mode===7)target[4]=1
@@ -2090,9 +2168,9 @@ for(let i=0;i<target.length;i++){
 let x=this.progress[i],goal=target[i]
 if(goal===x)continue
 moving=true
-if(i===12&&goal&&this.sim&&this.mode===2&&this.a[9]<.98)continue
-if(!this.mode&&goal===1&&((i===4&&target[9]&&this.a[9]<.35)||((i===2||i===3)&&this.a[8]<.51)))continue
-if(!this.mode&&goal===0&&((i===8&&max(this.a[2],this.a[3])>.45)||(i===9&&!target[8]&&this.a[4]>.52)))continue
+if(i===12&&goal&&this.sim&&!this.orbit&&this.mode===2&&this.a[9]<.98)continue
+if(!this.orbit&&!this.mode&&goal===1&&((i===4&&target[9]&&this.a[9]<.35)||((i===2||i===3)&&this.a[8]<.51)))continue
+if(!this.orbit&&!this.mode&&goal===0&&((i===8&&max(this.a[2],this.a[3])>.45)||(i===9&&!target[8]&&this.a[4]>.52)))continue
 let step=dt/[.94,.94,.94,.94,1.32,.42,.82,.71,1.48,1.62,.65,1.36,this.a[4]>.44?.42:1.9][i]
 x=this.progress[i]=goal?min(1,x+step):max(0,x-step)
 this.a[i]=i===12?x:x*x*(3-2*x)}
@@ -2110,7 +2188,7 @@ if(this.depth!==w.depth){
  moving=true
 }
 w.depth=w.winter?this.depth:0
-try{this.r.render(this.a,this.t,this.dist,this.mode,w,!moving&&!this.v&&!this.a[7],this.options?.oled)}
+try{this.r.render(this.a,this.t,this.dist,this.mode,w,!moving&&!this.v&&!this.a[7],this.options?.oled,this.orbit)}
 catch(e){this.shadowRoot.querySelector('small').textContent='Ошибка 3D · '+e.message;this.stop();console.error(e);return}
 if(this.demo||moving||this.a[6]||this.a[7]||this.v||w.season!==1)this.start()
 else this.last=0}

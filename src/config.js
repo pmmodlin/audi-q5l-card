@@ -15,6 +15,10 @@ export function defaultConfig(hass){
  return {name:'Audi Q5L',prefix,oled:3,show_tests:false,grid_options:{columns:'full',rows:'auto'}}
 }
 const choice=(value,values,fallback)=>values.includes(value)?value:fallback
+export const cameras=[
+ [0,'Авто'],[9,'Спереди'],[10,'Сзади'],[11,'Слева'],[12,'Справа'],[3,'Сверху'],
+ [1,'Под углом'],[2,'Сзади ¾'],[5,'Салон · центр'],[13,'Водитель'],[14,'Пассажир'],[15,'Задний ряд']
+]
 const bounded=(n,a,b,d)=>Number.isFinite(n)&&n>=a&&n<=b?n:d
 export function resolveConfig(c={}){
  const prefix=/^[a-z0-9_]+$/.test(c.prefix||'')?c.prefix:'audi'
@@ -29,7 +33,7 @@ export function resolveConfig(c={}){
  const cards=Array.isArray(c.cards)?c.cards:[]
  return {
   name:String(c.name||'Audi Q5L'),prefix,ids,overrides,tracker,
-  oled:choice(c.oled,[1,2,3,4],3),camera:choice(c.camera,[0,1,2,3,5],0),
+  oled:choice(c.oled,[1,2,3,4],3),camera:choice(c.camera,cameras.map(([id])=>id),0),
   initial_view:choice(c.initial_view,[1,2,3,4,5],1),resolution:choice(c.resolution,[1,1.5,2,3],3),
   season:choice(c.season,[0,1,2,3],null),light:choice(c.light,[31,1,-22],null),
   snow:c.snow!==false,lightHours:light,deepHours:Math.max(light+1,bounded(c.snow_deep_after,1,720,24)),

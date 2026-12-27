@@ -16,6 +16,7 @@ const frame=()=>new Promise(requestAnimationFrame)
 const config={prefix:'example',initial_view:2,show_tests:true}
 const drawer=get('#drawer')
 const buttons=get('#views').children
+const visibleViews=()=>[...buttons].flatMap((b,i)=>b.hidden?[]:[i+1]).join('')
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
 // Use the card viewport, not a moving SVG ancestor, as the fixed reference.
 let samples=0
@@ -37,6 +38,7 @@ function checkAnchors(){
  samples++
 }
 function checkLayout(n){
+ check(visibleViews()===(n<4?'123':'45'),'Неверный набор вкладок '+n)
  const box=selector=>get(selector).getBoundingClientRect()
  const panel=box('#cockpit'),view=box('#viewKey'),tabs=box('#views')
  const scale=panel.width/800
@@ -64,8 +66,8 @@ root.append(style)
 async function checkPresses(){
  const model=get('#model'),cluster=get('#viewKey'),lab=get('#lab')
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
- const pointer=(button,type,x=5)=>button.dispatchEvent(new PointerEvent(type,{
-  bubbles:true,pointerType:'touch',pointerId:1,isPrimary:true,clientX:x,button:0
+ const pointer=(button,type,x=5,y=5)=>button.dispatchEvent(new PointerEvent(type,{
+  bubbles:true,pointerType:'touch',pointerId:1,isPrimary:true,clientX:x,clientY:y,button:0
  }))
  async function hold(button){
   pointer(button,'pointerdown')
@@ -78,18 +80,67 @@ async function checkPresses(){
  model.click()
  check(!card.demo&&!card.sim,'Демо не остановлено')
  cluster.click()
- check(card.instrumentView===3,'Короткое нажатие не переключило вид')
+ check(card.instrumentView===3&&visibleViews()==='123','Короткое нажатие не переключило вид')
+ cluster.click()
+ check(card.instrumentView===1,'Из карты открылась не первая вкладка')
+ buttons[2].click()
  await hold(cluster)
- check(card.instrumentView===4,'Не открылась диагностика')
+ check(card.instrumentView===4&&visibleViews()==='45','Не открылась диагностика')
+ cluster.click()
+ check(card.instrumentView===5&&visibleViews()==='45','Не открылся журнал')
+ cluster.click()
+ check(card.instrumentView===4,'Выход из меню при коротком нажатии')
+ buttons[4].click()
  await hold(cluster)
- check(card.instrumentView===3,'Не восстановлена карта')
+ check(card.instrumentView===3&&visibleViews()==='123','Не восстановлена карта')
  model.click()
  await hold(model)
- check(card.sim&&!card.demo&&!lab.inert&&lab.previousElementSibling===get('#views'),'Не открылись сценарии')
+ check(card.sim&&!card.demo&&!lab.inert&&lab.nextElementSibling===get('#cluster'),'Не открылись сценарии над приборами')
+ await wait(380)
+ const box=el=>el.getBoundingClientRect()
+ check(box(model).bottom<=box(lab).top&&box(lab).bottom<=box(cluster).top+.5&&lab.offsetHeight>0,'Неверное место для сценариев')
  get('#panel input[name=run]').click()
  check(card.sim.run,'Не включился тест мотора')
+ const angles=[...get('#angles').children]
+ check(angles.length===15&&angles.every(b=>b.scrollWidth<=b.clientWidth),'Ракурсы не поместились')
+ const drag=async()=>{
+  pointer(model,'pointerdown')
+  pointer(model,'pointermove',36)
+  const first=card.orbit?.az
+  await wait(550)
+  pointer(model,'pointermove',70)
+  pointer(model,'pointerup',70)
+  model.click()
+  check(card.orbit&&first!==card.orbit.az&&!card.demo,'Не сработал поворот камеры')
+ }
+ for(const b of angles){
+  b.click()
+  check(card.mode===+b.dataset.camera&&card.sim.run&&card.instrumentView===3,'Ошибка ракурса '+b.textContent)
+  check(get('#angles [aria-pressed=true]')===b,'Неверный выбор ракурса')
+ }
+ angles.at(-1).click()
+ check(card.mode===0,'Повторный выбор не вернул Авто')
+ get('[data-camera="13"]').click()
+ await drag()
+ check(card.mode===13&&card.sim.run,'Сбился вид с места водителя')
+ get('[data-camera="13"]').click()
+ check(card.mode===13&&!card.orbit,'Не восстановился исходный взгляд')
+ angles[1].click()
+ get('#panel input[name=tail]').click()
+ check(card.mode===9,'Сбился ручной ракурс')
  await hold(model)
- check(!card.demo&&!card.sim&&lab.inert&&card.instrumentView===3,'Сценарии не закрылись')
+ check(!card.demo&&!card.sim&&lab.inert&&card.mode===0&&card.instrumentView===3,'Сценарии не закрылись')
+ pointer(model,'pointerdown')
+ pointer(model,'pointermove',7,64)
+ pointer(model,'pointercancel')
+ model.click()
+ check(!card.orbit&&!card.demo&&!card.sim,'Прокрутка сдвинула камеру')
+ await drag()
+ check(!card.sim,'Перетаскивание открыло меню')
+ model.click()
+ check(card.demo&&!card.orbit,'Не запустилось демо после вращения')
+ await drag()
+ check(!card.sim&&!card.demo,'Поворот не остановил демо')
  for(const event of ['pointermove','pointercancel','pointerleave']){
   pointer(model,'pointerdown')
   pointer(model,event,30)
@@ -107,7 +158,16 @@ async function checkPresses(){
  check(fresh.instrumentView===1&&!fresh.sim&&!fresh.demo,'Не восстановлены настройки по умолчанию')
  card.setConfig({...config,show_diagnostics:false})
  await hold(cluster)
- check(card.instrumentView===3,'Открылась отключённая диагностика')
+ check(card.instrumentView===5&&visibleViews()==='5','Недоступен отдельный журнал')
+ await hold(cluster)
+ card.setConfig({...config,show_diagnostics:false,show_journal:false})
+ await hold(cluster)
+ check(card.instrumentView===3&&visibleViews()==='123','Открылось отключённое меню')
+ card.setConfig({...config,show_map:false,show_journal:false})
+ check(visibleViews()==='12','Не скрыта карта')
+ await hold(cluster)
+ check(visibleViews()==='4','Недоступна отдельная диагностика')
+ await hold(cluster)
  card.setConfig(config)
  buttons[1].click()
  await wait(520)
@@ -126,7 +186,7 @@ async function run(){
  card.preview=true
  checkAnchors()
  for(const n of [3,2,4,1,5,2,1,3,4,5,1,2]){
-  buttons[n-1].click()
+  card.applyView(n)
   const start=await frame()
   checkAnchors()
   while(!reduced&&(await frame())-start<520)checkAnchors()
@@ -135,7 +195,7 @@ async function run(){
  }
  for(const n of [3,2,4,5,3,1,5,2]){
   const start=drawer.offsetHeight
-  buttons[n-1].click()
+  card.applyView(n)
   card.setConfig({...config})
   const target=n<3?0:drawer.children[n-3].offsetHeight
   const transition=drawer.getAnimations().find(a=>a.transitionProperty==='height')
@@ -152,13 +212,13 @@ async function run(){
   check(buttons[n-1].getAttribute('aria-pressed')==='true','Вкладка сброшена')
  }
  for(const n of [5,3,2,4,1,3,5,2]){
-  buttons[n-1].click()
+  card.applyView(n)
   await frame()
   checkAnchors()
  }
  await Promise.all(drawer.getAnimations().map(a=>a.finished))
  check(!drawer.offsetHeight&&get('#views [aria-pressed=true]')===buttons[1],'Ошибка быстрых переходов')
- result.textContent='Пройдено · жесты, сброс, редактор, '+samples+' проверок координат, восемь переходов по высоте и быстрые нажатия'
+ result.textContent='Пройдено · 15 ракурсов, вращение, два меню, жесты, сброс, редактор, '+samples+' проверок координат, восемь переходов по высоте и быстрые нажатия'
 }
 run().catch(e=>{result.textContent='Ошибка · '+e.message;console.error(e)})
 </script>
