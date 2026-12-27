@@ -7,6 +7,7 @@ import {defaultConfig, resolveConfig, mappedStates, configureClimate, diagnostic
 import {rearLights} from '../src/oled.js'
 
 import {Object3D,Vector3,MeshStandardMaterial,ShaderLib} from 'three'
+import {aluminium} from '../src/aluminium.js'
 import {cargoLevel,interiorLights} from '../src/interior-lights.js'
 import {hinges,setBeam} from '../src/door-lights.js'
 import {zoomFrame} from '../src/zoom.js'
@@ -129,6 +130,31 @@ test('Cargo lamps light up smoothly as the gate lifts and go dark at closure',()
  assert.equal(cargoLevel(.22),1)
  assert.equal(cargoLevel(1),1)
  for(let i=1;i<=100;i++)assert.ok(cargoLevel(i/100)>=cargoLevel((i-1)/100))
+})
+
+test('Silver finish respects material boundaries and keeps cabin lighting off the wheels',()=>{
+ const day={value:1},inside={value:0}
+ const trim=new MeshStandardMaterial({name:'S aluminium'})
+ const rim=new MeshStandardMaterial({name:'Polished edge'})
+ for(const name of ['S chrome','Black lacquer','Wheel steel','Brake steel','carbon','Paint']){
+  const m=new MeshStandardMaterial({name})
+  const before=m.toJSON(),compile=m.onBeforeCompile
+  aluminium(m,day,inside)
+  assert.deepEqual(m.toJSON(),before)
+  assert.equal(m.onBeforeCompile,compile)
+ }
+ for(const m of [trim,rim])aluminium(m,day,inside)
+ assert.ok(trim.roughness>rim.roughness)
+ assert.equal(trim.metalness,1)
+ assert.equal(rim.metalness,1)
+ interiorLights({[trim.name]:trim},inside)
+ for(const m of [trim,rim]){
+  const shader={...ShaderLib.standard,uniforms:{}}
+  m.onBeforeCompile(shader)
+  assert.equal(shader.uniforms.silverDay,day)
+  assert.equal(shader.uniforms.silverCabin,m===trim?inside:undefined)
+  assert.equal(shader.uniforms.trimPower,m===trim?inside:undefined)
+ }
 })
 
 test('Cargo and cabin lighting update independently on the original trim',()=>{

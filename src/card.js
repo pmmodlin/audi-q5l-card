@@ -1,3 +1,4 @@
+import {aluminium} from './aluminium.js'
 import {interiorLights} from './interior-lights.js'
 import {bindZoom,zoomFrame} from './zoom.js'
 import {doorLamps, slides, roadLighting} from './door-lights.js'
@@ -655,10 +656,11 @@ async function engine(canvas,signal){
    m.envMapIntensity=.34;m.roughness=m.name==='carbon'?.32:.59
    finish(m,grain+`diffuseColor.rgb*=.74+.28*dust;`+(m.name==='Perforation'?`vec2 h=vec2(qp.y*220.,(qp.x+.8*qp.z)*195.);h.x+=.5*mod(floor(h.y),2.);diffuseColor.rgb*=.18+.82*smoothstep(.15,.31,length(fract(h)-.5));`:''),noiseNormal)
   }
-  if(m.name==='S chrome'||m.name==='S aluminium'){m.envMapIntensity=.78;m.roughness=m.name==="S chrome"?.115:.205}
-  if(['carbon','Leather','Int_Leather','Velour','S aluminium','S chrome'].includes(m.name)){
+  aluminium(m,climate.qLight,lightLevel)
+  if(['carbon','Leather','Int_Leather','Velour','S chrome'].includes(m.name)){
    const orig=m.onBeforeCompile
-   if(m.name==='S aluminium'||m.name==='S chrome'){
+   if(m.name==='S chrome'){
+    m.envMapIntensity=.78;m.roughness=.115
     m.customProgramCacheKey=()=>m.name+'cab'
     m.onBeforeCompile=shader=>{
      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
@@ -697,7 +699,6 @@ async function engine(canvas,signal){
     }
    }
   }
-  if(m.name==='Polished edge'){m.envMapIntensity=1.5}
  })
  const illuminateInterior=interiorLights(mats,lightLevel)
  const glowTexture=(falloff)=>{
