@@ -6,7 +6,8 @@ import {createHash} from 'node:crypto'
 import {defaultConfig, resolveConfig, mappedStates, configureClimate, diagnostics} from '../src/config.js'
 import {rearLights} from '../src/oled.js'
 
-import {Object3D,Vector3} from 'three'
+import {Object3D,Vector3,MeshStandardMaterial,ShaderLib} from 'three'
+import {cargoLevel,interiorLights} from '../src/interior-lights.js'
 import {hinges,setBeam} from '../src/door-lights.js'
 import {zoomFrame} from '../src/zoom.js'
 
@@ -88,7 +89,7 @@ test('Packaged model is self-contained and matches the cache digest',()=>{
  assert.ok(readFileSync('dist/audi-q5l-card.js','utf8').includes(createHash('sha256').update(b).digest('base64')))
 })
 
-test('Each beam follows its own hinge, clears the sill and faces its viewer',()=>{
+test('Each beam follows its own hinge, clears the sill and projects across it',()=>{
  const beams=new Float32Array(16)
  const glb=gunzipSync(readFileSync('dist/q5l-s20.bin'))
  const {nodes}=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)))
@@ -106,7 +107,7 @@ test('Each beam follows its own hinge, clears the sill and faces its viewer',()=
   assert.equal(update(1),1)
   assert.ok(side*beams[4*i]>1.1&&side*(beams[4*i]-before)>0)
   assert.equal(beams[4*i+3],1)
-  assert.ok(Math.abs(Math.cos(beams[4*i+2])-side)<1e-6)
+  assert.ok(Math.abs(Math.sin(beams[4*i+2])-side)<1e-6)
  }
  for(let i=0;i<8;i++)assert.ok(Math.abs(beams[i]-(i%4===0?-1:1)*beams[i+8])<1e-6||i%4===2)
  setBeam(beams,1,null,null,0)
@@ -120,4 +121,28 @@ test('Zoom preserves its anchor, follows a two-finger pan and stays bounded',()=
  assert.equal(zoomFrame(frame,.5,.75,.25),null)
  assert.equal(zoomFrame(frame,.01,0,0).scale,.7)
  assert.deepEqual(zoomFrame(frame,100,1,0,-1,1),{scale:4,x:.75,y:0})
+})
+
+test('Cargo lamps light up smoothly as the gate lifts and go dark at closure',()=>{
+ assert.equal(cargoLevel(0),0)
+ assert.equal(cargoLevel(.11),.5)
+ assert.equal(cargoLevel(.22),1)
+ assert.equal(cargoLevel(1),1)
+ for(let i=1;i<=100;i++)assert.ok(cargoLevel(i/100)>=cargoLevel((i-1)/100))
+})
+
+test('Cargo and cabin lighting update independently on the original trim',()=>{
+ const trim=new MeshStandardMaterial(),roof=new MeshStandardMaterial()
+ const inside={value:0},original=roof.onBeforeCompile
+ const update=interiorLights({Int_Leather:trim,Dark_glass:roof},inside)
+ const shader={...ShaderLib.standard,uniforms:{}}
+ trim.onBeforeCompile(shader)
+ assert.equal(roof.onBeforeCompile,original)
+ assert.ok(shader.fragmentShader.includes('outgoingLight+=localLight('))
+ const {cargoPower,trimPower}=shader.uniforms
+ update(1)
+ assert.deepEqual([cargoPower.value,trimPower.value],[1,0])
+ inside.value=1
+ update(0)
+ assert.deepEqual([cargoPower.value,trimPower.value],[0,1])
 })

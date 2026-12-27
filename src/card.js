@@ -1,3 +1,4 @@
+import {interiorLights} from './interior-lights.js'
 import {bindZoom,zoomFrame} from './zoom.js'
 import {doorLamps, slides, roadLighting} from './door-lights.js'
 import { rearLights } from './oled.js'
@@ -353,11 +354,9 @@ async function engine(canvas,signal){
  const sun=new T.DirectionalLight(0xfff4e3,2.7);sun.position.set(3.2,6,3.8);sun.castShadow=true
  Object.assign(sun.shadow.camera,{left:-3.65,right:3.65,top:3.65,bottom:-3.65,near:.6,far:16});sun.shadow.camera.updateProjectionMatrix()
  sun.shadow.mapSize.set(1024,1024);sun.shadow.radius=5.1;sun.shadow.normalBias=.007;sun.shadow.bias=-.00032
- const cabin=new T.PointLight(0x206cff,0,1.22,1.6);cabin.position.set(.03,.91,.39)
- const cabinRear=new T.PointLight(0x155aff,0,1.48,1.55);cabinRear.position.set(.02,.85,-.68)
  const skyFill=new T.HemisphereLight(0xddeaff,0x939090,.64)
  const rim=new T.DirectionalLight(0xaccfff,1.4);rim.position.set(-4,3,-4)
- scene.add(sun,cabin,cabinRear,skyFill,rim)
+ scene.add(sun,skyFill,rim)
  asphalt.wrapS=asphalt.wrapT=T.RepeatWrapping;asphalt.anisotropy=4;asphalt.repeat.set(3.5,26)
  // Frontmost vertices of both projector lenses, in car coordinates (metres).
  const optics=[[.625,.794,2.106],[.753,.810,1.986]]
@@ -690,6 +689,7 @@ async function engine(canvas,signal){
   }
   if(m.name==='Polished edge'){m.envMapIntensity=1.5}
  })
+ const illuminateInterior=interiorLights(mats,lightLevel)
  const glowTexture=(falloff)=>{
   let c=document.createElement('canvas');c.width=c.height=256
   let ctx=c.getContext('2d'),g=ctx.createRadialGradient(128,128,0,128,128,128)
@@ -1192,7 +1192,7 @@ async function engine(canvas,signal){
   const upper=(power[0]+power[1]+power[2]+power[3])*.25
   mats.DashBoard.emissiveIntensity=.07+inside*1.91
   lightLevel.value=inside;mats.Azure.emissiveIntensity=inside*1.52
-  cabin.intensity=inside*.67;cabinRear.intensity=inside*.39
+  illuminateInterior(trunk)
   const side=max(fl,rl,fr,rr)
   let [az,el]=exteriorAngles(mode,top,rear,side)
   let cx=.29*(max(fl,rl)-max(fr,rr))*(1-top),cy=.899-.031*rear+.142*trunk+.14*bonnet,cz=(.29-.5*rear-.14*rear*trunk-.105*run)*(1-top)
