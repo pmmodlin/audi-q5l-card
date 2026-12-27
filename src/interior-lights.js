@@ -14,7 +14,31 @@ float doorRecesses(vec3 p){
  vec3 h=(p-handle)/vec3(.028,.028,.074);
  vec3 b=(p-pocket)/vec3(.056,.116,mix(.108,.17,front));
  float lip=1.-smoothstep(.162,.183,p.x);
- return .86*falloff(h)+.28*falloff(b)*lip;
+ return .42*falloff(h)+mix(.28,.019,front)*falloff(b)*lip;
+}
+
+// Follow the rising upper edge of the decorative insert, then let the
+// indirect light fall onto the inset panel, armrest and pocket lining.
+vec3 doorAmbient(vec3 p){
+ const vec3 blue=vec3(.001,.036,1.);
+ if(hingeZ<.5)return blue*.19*exp(-abs(p.y-.185)*66.)*step(p.z,-.2);
+ float along=smoothstep(-.985,-.965,p.z)*(1.-smoothstep(-.611,-.593,p.z));
+ float height=p.y-(.249+.086*(p.z+.60));
+ float strip=exp(-abs(height)*360.)+.16*exp(-abs(height)*77.);
+ float inset=smoothstep(-.97,-.94,p.z)*(1.-smoothstep(-.59,-.48,p.z))*(1.-smoothstep(.17,.198,p.x));
+ float panel=exp(-abs(p.y-.151)*135.)+.65*exp(-abs(p.y-.046)*68.);
+ float edge=exp(-abs(p.z+.955-.28*(.144-p.y))*78.)*smoothstep(.026,.06,p.y)*(1.-smoothstep(.13,.16,p.y));
+ float lining=1.-smoothstep(.151,.178,p.x);
+ float pool=falloff((p-vec3(.118,-.086,-.609))/vec3(.058,.077,.102))*lining;
+ float led=falloff((p-vec3(.181,-.030,-.607))/vec3(.016,.004,.021));
+ return blue*(along*strip*1.7+.15*inset*panel+.12*edge+.7*pool)+vec3(1.,1.,1.4)*led;
+}
+
+float tunnelLight(vec3 p){
+ float y=.672-.066*p.z+.46*max(p.z-.47,0.);
+ float width=.109+.053*p.z;
+ float along=smoothstep(.122,.144,p.z)*(1.-smoothstep(.54,.60,p.z));
+ return along*exp(-abs(p.x-width)*82.)*(1.65*exp(-abs(p.y-y)*135.)+.13*exp(-abs(p.y-y)*39.));
 }
 
 // The two factory diffusers are recessed in the trim above the cargo vents.
@@ -50,15 +74,20 @@ float selectorSpot(vec3 p,vec3 surfaceNormal,float side){
 vec3 localLight(vec3 albedo,vec3 surfaceNormal){
  vec3 p=vec3(abs(trimPoint.x),trimPoint.yz);
  float power=0.,lens=0.;
+ vec3 ambient=vec3(0.);
  if(abs(hingeZ)>.1){
-  if(trimPower>0. && p.x<.22 && p.y<.3)power=trimPower*doorRecesses(p);
+  if(trimPower>0. && p.x<.22 && p.x>.075 && p.y<.3 && p.y>-.36){
+   power=trimPower*doorRecesses(p);
+   ambient=trimPower*doorAmbient(p);
+  }
  }else if(cargoPower>0. && p.z< -1.04 && p.y<1.28){
   power=cargoPower*cargoSpill(p);
   lens=cargoPower*cargoLens(p);
- }else if(trimPower>0. && p.x<.26 && p.y<.96 && p.z>0. && p.z<.58){
+ }else if(trimPower>0. && p.x<.26 && p.y<.96 && p.z>0. && p.z<.60){
   power=trimPower*.34*(selectorSpot(trimPoint,surfaceNormal,1.)+selectorSpot(trimPoint,surfaceNormal,-1.));
+  ambient=trimPower*vec3(.001,.027,1.)*tunnelLight(p);
  }
- return vec3(1.,.992,.972)*(3.2*lens+power*(.12+1.85*sqrt(max(albedo,vec3(0.)))));
+ return ambient+vec3(1.,.992,.972)*(3.2*lens+power*(.12+1.85*sqrt(max(albedo,vec3(0.)))));
 }
 `
 

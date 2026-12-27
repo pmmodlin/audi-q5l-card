@@ -613,7 +613,18 @@ async function engine(canvas,signal){
   }
 
   if(m.name==='Azure'){
-   m.toneMapped=false;m.color.setRGB(.001,.002,.006);m.emissive.setRGB(.002,.126,1);m.envMapIntensity=0;m.metalness=.96
+   m.toneMapped=false;m.color.setRGB(.001,.002,.006);m.emissive.setRGB(.002,.063,1);m.envMapIntensity=0;m.metalness=.96
+   // The front door and tunnel fibres sit below the main reflection.
+   m.onBeforeCompile=shader=>{
+    shader.vertexShader='varying float fibre;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+     #include <begin_vertex>
+     fibre=abs(modelMatrix[3].z)>.5?.055:position.y>.65&&position.y<.8?.08:1.;
+    `)
+    shader.fragmentShader='varying float fibre;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>',`
+     #include <emissivemap_fragment>
+     totalEmissiveRadiance*=fibre;
+    `)
+   }
   }
   if(m.name==='Rubber'){m.map=wall;m.color.setRGB(.031,.033,.036);m.roughness=.71
    finish(m,'diffuseColor.rgb=diffuse*texture2D(map,qp.xy/.75+.5).rgb;')}
@@ -681,9 +692,8 @@ async function engine(canvas,signal){
      shader.fragmentShader='uniform float qInside;\n'+shader.fragmentShader.replace('#include <emissivemap_fragment>',`
       #include <emissivemap_fragment>
       float dash=exp(-abs(qp.y-.95)*82.)*smoothstep(.38,.50,qp.z)*(1.-smoothstep(.66,.78,qp.z));
-      float side=exp(-abs(qp.y-.185)*66.)*(1.-smoothstep(.19,.28,abs(qp.x)))*step(qp.z,-.2);
       float feet=exp(-length(vec3(abs(qp.x)-.38,qp.y-.43,qp.z-.72))*6.);
-      totalEmissiveRadiance+=qInside*vec3(.0005,.026,.29)*(.64*dash+.65*side+.24*feet);`)
+      totalEmissiveRadiance+=qInside*vec3(.0005,.012,.29)*(.64*dash+.24*feet);`)
     }
    }
   }
