@@ -47,7 +47,8 @@ const fields=(list,domain)=>Object.entries(list).map(([id,title])=>field('entiti
 const html=`<style>${style}</style>
 ${group('Автомобиль',field('name','Название')+field('prefix','Префикс сущностей',null,'prefix')+
  '<output></output><p>Введите общую часть имени без домена и завершающего подчёркивания. Отдельные датчики можно заменить ниже.</p>'+
- field('camera','Начальный ракурс',cameras)+field('initial_view','Приборная панель при открытии',views)+field('show_tests','Показать проверку сценариев'),true)}
+ field('camera','Начальный ракурс',cameras)+field('initial_view','Приборная панель при открытии',views)+field('show_tests','Проверка сценариев в предпросмотре')+
+ '<p>Кнопки ракурсов и «Демо» доступны только в предпросмотре. Для обычной карточки выберите начальный ракурс выше.</p>',true)}
 ${group('Задние фонари OLED','<div class="lights" role="group" aria-label="Световая подпись">'+[1,2,3,4].map(i=>'<button type="button" data-signature="'+i+'">'+lamp(i)+(i===4?'Dynamic':'Вариант '+i)+'</button>').join('')+'</div><p>Рисунок сохраняется в этой карточке. Команды автомобилю не отправляются.</p>',true)}
 ${group('Окружение и качество',
  field('season','Сезон',[['','По календарю'],[0,'Зима'],[1,'Весна'],[2,'Лето'],[3,'Осень']])+

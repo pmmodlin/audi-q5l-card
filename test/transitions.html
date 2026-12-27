@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Audi Q5L · тест переходов</title>
+<style>body{font:15px system-ui}audi-q5l-3d{width:min(390px,100%)}output{display:block;padding:12px}</style>
+<output>Проверка…</output>
+<script type="module">
+import '../dist/audi-q5l-card.js'
+
+const result=document.querySelector('output')
+const card=document.createElement('audi-q5l-3d')
+const root=card.shadowRoot
+const get=selector=>root.querySelector(selector)
+const check=(condition,message)=>{if(!condition)throw Error(message)}
+const frame=()=>new Promise(requestAnimationFrame)
+const config={prefix:'example',initial_view:2,show_tests:true}
+const drawer=get('#drawer')
+const buttons=get('#views').children
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+
+// Use deterministic heights and isolate transitions from network and WebGL.
+const style=document.createElement('style')
+style.textContent='canvas{display:none}#navigator{height:320px}#combined{height:470px}#journal{height:610px}'
+root.append(style)
+async function run(){
+ card.setConfig(config)
+ document.body.append(card)
+ await frame()
+ check(!get('footer').offsetHeight&&!get('#check').offsetHeight,'Кнопки видны вне редактора')
+ card.preview=true
+ check(get('footer').offsetHeight&&get('footer').children.length===8,'Нет восьми кнопок в редакторе')
+ get('footer').children[4].click()
+ card.preview=false
+ check(!card.demo&&!get('footer').offsetHeight,'Демо осталось после выхода')
+ card.preview=true
+ for(const n of [3,2,4,5,3,1,5,2]){
+  const start=drawer.offsetHeight
+  buttons[n-1].click()
+  card.setConfig({...config})
+  const target=n<3?0:drawer.children[n-3].offsetHeight
+  const transition=drawer.getAnimations().find(a=>a.transitionProperty==='height')
+  if(!reduced){
+   check(transition,'Высота изменилась без перехода для вкладки '+n)
+   transition.pause()
+   transition.currentTime=transition.effect.getTiming().duration/2
+   const middle=drawer.offsetHeight
+   check((middle-start)*(middle-target)<0,'Скачок высоты для вкладки '+n)
+   transition.finish()
+  }
+  await frame()
+  check(drawer.offsetHeight===target,'Неверная высота для вкладки '+n)
+  check(buttons[n-1].getAttribute('aria-pressed')==='true','Вкладка сброшена')
+ }
+ for(const n of [5,3,2,4,1,3,5,2]){
+  buttons[n-1].click()
+  await frame()
+ }
+ await Promise.all(drawer.getAnimations().map(a=>a.finished))
+ check(!drawer.offsetHeight&&get('#views [aria-pressed=true]')===buttons[1],'Ошибка быстрых переходов')
+ result.textContent='Пройдено · редактор, восемь переходов и серия быстрых нажатий'
+}
+run().catch(e=>{result.textContent='Ошибка · '+e.message;console.error(e)})
+</script>
+</html>
