@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
 import {createHash} from 'node:crypto'
 import {defaultConfig, resolveConfig, mappedStates, configureClimate, diagnostics} from '../src/config.js'
+import {unpackModel,modelSize,modelDigest} from '../src/model.js'
 import {rearLights} from '../src/oled.js'
 
 import {Object3D,Vector3,MeshStandardMaterial,ShaderLib} from 'three'
@@ -81,8 +82,19 @@ test('Four OLED signatures, reversible animation and smooth tailgate crossover',
  assert.equal(seen.size,4)
 })
 
+const packed=gunzipSync(readFileSync('dist/q5l-s21.bin'))
+const transport=packed.buffer.slice(packed.byteOffset,packed.byteOffset+packed.length)
+const model=Buffer.from(unpackModel(transport))
+
+test('Transport restores the exact previous model and rejects truncated input',()=>{
+ assert.equal(model.length,modelSize)
+ assert.equal(createHash('sha256').update(model).digest('base64'),modelDigest)
+ assert.equal(modelDigest,'1lcTA0095RxsbF5hDLk7cqoTjTypOxfSOgsq/+a2QV0=')
+ assert.throws(()=>unpackModel(transport.slice(0,-1)))
+})
+
 test('Packaged model is self-contained and matches the cache digest',()=>{
- const b=gunzipSync(readFileSync('dist/q5l-s20.bin'))
+ const b=model
  const gltf=JSON.parse(b.toString('utf8',20,20+b.readUInt32LE(12)))
  assert.equal(b.toString('ascii',0,4),'glTF')
  assert.ok([...gltf.images,...gltf.buffers].every(v=>!v.uri))
@@ -92,7 +104,7 @@ test('Packaged model is self-contained and matches the cache digest',()=>{
 
 test('Each beam follows its own hinge, clears the sill and projects across it',()=>{
  const beams=new Float32Array(16)
- const glb=gunzipSync(readFileSync('dist/q5l-s20.bin'))
+ const glb=model
  const {nodes}=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)))
  for(const [i,name] of ['FL','RL','FR','RR'].entries()){
   const door=new Object3D(),side=i<2?1:-1

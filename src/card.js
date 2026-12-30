@@ -1,3 +1,4 @@
+import {modelDigest,modelSize,unpackModel} from './model.js'
 import {aluminium} from './aluminium.js'
 import {interiorLights} from './interior-lights.js'
 import {bindZoom,zoomFrame} from './zoom.js'
@@ -30,14 +31,14 @@ function exteriorAngles(mode,top,rear,side){
 // revision check. The fixed, private key bounds storage across updates.
 let pending,spare
 const url=name=>new URL(name,import.meta.url).href
+const vendor=url('q5l-fy6-three.js?v=2')
 async function getModel(){
  const key=url('q5l-device.glb')
  async function valid(data){
-  const expected=data.byteLength===15402940?'1lcTA0095RxsbF5hDLk7cqoTjTypOxfSOgsq/+a2QV0=':null
-  if(!expected)return false
+  if(data.byteLength!==modelSize)return false
   if(!globalThis.crypto?.subtle)return !cache
   const sha=await crypto.subtle.digest('SHA-256',data)
-  return btoa(String.fromCharCode(...new Uint8Array(sha)))===expected
+  return btoa(String.fromCharCode(...new Uint8Array(sha)))===modelDigest
  }
  let cache
  try{
@@ -52,24 +53,30 @@ async function getModel(){
  const options={cache:'force-cache'}
  async function save(data){
   if(!await valid(data))throw Error('Повреждён файл 3D-модели')
-  try{await cache?.put(key,new Response(data))}catch{}
+  // Parsing can overlap the disk write. A quota error must not block WebGL.
+  try{cache?.put(key,new Response(data)).catch(()=>{})}catch{}
   return data
  }
- const r=await fetch(url('q5l-s20.bin'),options)
+ const r=await fetch(url('q5l-s21.bin'),options)
  if(!r.ok)throw Error('Модель · HTTP '+r.status)
  const data=typeof DecompressionStream!=='undefined'
    ?await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-   :(await import(url('q5l-fy6-three.js'))).gunzipSync(new Uint8Array(await r.arrayBuffer())).buffer
- return save(data)
+   :(await import(vendor)).gunzipSync(new Uint8Array(await r.arrayBuffer())).buffer
+ return save(unpackModel(data))
 }
-async function engine(canvas,signal){
- const lib=import(url('q5l-fy6-three.js'))
+async function engine(canvas,signal,initialLighting){
+ const lib=import(vendor)
  // A detached card must not cancel a shared download for another view.
  const bytes=pending??=getModel().finally(()=>pending=null)
 
- const [T,{scene:car},asphalt]=await Promise.all([lib,
+ // Fetch the road texture while the rendering module is still in flight.
+ const road=new Image()
+ road.crossOrigin='anonymous'
+ road.src=url('q5l-v6-asphalt.jpg')
+ const [T,{scene:car}]=await Promise.all([lib,
   Promise.all([lib,bytes]).then(([t,bytes])=>{signal.throwIfAborted();return new t.GLTFLoader().parseAsync(bytes,'')}),
-  lib.then(t=>new t.TextureLoader().loadAsync(url('q5l-v6-asphalt.jpg')))])
+  road.decode()])
+ const asphalt=new T.Texture(road);asphalt.needsUpdate=true
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(18,1.64,.018,138)
  scene.add(car)
  let renderer,env,releaseFx
@@ -159,7 +166,8 @@ async function engine(canvas,signal){
     diffuseColor.rgb=sky;
   `)
  }
- dome.renderOrder=-10;scene.add(dome)
+ // Draw opaque car parts first so depth testing can skip covered sky and road pixels.
+ dome.renderOrder=2;scene.add(dome)
  // The woodland is generated locally. A repeatable botanical atlas provides
  // detail below the pixel scale, while perspective and motion are in metres.
  function random(seed){
@@ -311,6 +319,10 @@ async function engine(canvas,signal){
     vec2 eye=cameraPosition.xz;
     float along=dot(vec2(dx,z),eye)/max(1.,length(eye));
     float fade=smoothstep(3.,7.,length(eye))*smoothstep(-2.,1.,along);
+    // Every vertex of a tree has the same centre. Cull fully faded quads
+    // before sampling the atlas, including trees between camera and car.
+    float haze=mix(dist,100.,fade);
+    if(haze>=94.){gl_Position=vec4(2.,2.,2.,1.);return;}
     vec3 base=vec3(dx,-.033-height*.022,z);
     vec2 side=normalize(vec2(cameraPosition.z-z,dx-cameraPosition.x));
     base.xz+=side*(uv.x-.5)*height*spec.y;
@@ -319,7 +331,7 @@ async function engine(canvas,signal){
     gl_Position=projectionMatrix*mvPosition;
     treeUV=(vec2(mod(spec.x,4.),floor(spec.x/4.))+vec2(uv.x,1.-uv.y))/vec2(4.,2.);
     treeUV.y=1.-treeUV.y;
-    mist=vec4(mix(dist,100.,fade),spec.z,uv.y,layer);
+    mist=vec4(haze,spec.z,uv.y,layer);
    `)
    s.fragmentShader=common+air+s.fragmentShader.replace('#include <map_fragment>',`
     float farT=smoothstep(12.,77.,mist.x);
@@ -384,6 +396,7 @@ async function engine(canvas,signal){
  const woods=grove()
  const beams=new Float32Array(16),slideMap=slides(T)
  const street=new T.Mesh(new T.PlaneGeometry(244,244),new T.MeshStandardMaterial({map:asphalt,roughness:.89,color:0xebebeb}))
+ street.renderOrder=1
  asphalt.repeat.set(244/3,244/3)
  street.rotation.x=-PI/2;street.position.y=loadHeight-.00012;street.receiveShadow=true;scene.add(street)
  street.material.onBeforeCompile=s=>{
@@ -1290,6 +1303,16 @@ async function engine(canvas,signal){
   else camera.updateProjectionMatrix()
   paint(key,animated)
  }
+ // Queue driver work before constructing the winter mesh. Only precompile
+ // when the driver supports asynchronous program checks.
+ if(renderer.extensions.has('KHR_parallel_shader_compile')){
+  const w=initialLighting()
+  lighting({...w,depth:0},0,0,0,0)
+  const programs=renderer.compileAsync(scene,camera)
+  if(w.depth>.01)layer=sheet()
+  await programs
+  signal.throwIfAborted()
+ }
  return {dispose,render,resize(w,h){if(canvas.width!==w||canvas.height!==h){cached="";renderer.setSize(w,h,false)}camera.aspect=w/h}}
  }catch(e){dispose();throw e}
 }
@@ -2170,7 +2193,7 @@ async init(){
  }
  msg.textContent='Загружаю 3D-модель…'
  try{
-  const r=await engine(this.c,ctrl.signal)
+  const r=await engine(this.c,ctrl.signal,()=>this.lightingFor((this.sim||this.data)?.values))
   if(ctrl.signal.aborted||this.request!==ctrl){r.dispose();return}
   this.r=r
  msg.textContent='';if(this.isConnected)this.size();else this.stash()
@@ -2197,6 +2220,10 @@ disconnectedCallback(){
 size(){if(!this.c.clientWidth||!this.c.clientHeight)return;let d=min(this.options?.resolution||3,devicePixelRatio||1,1600/max(1,this.c.clientWidth));this.r?.resize(max(1,Math.round(this.c.clientWidth*d)),max(1,Math.round(this.c.clientHeight*d)));this.start()}
 stop(){cancelAnimationFrame(this.rafId);this.rafId=0;this.last=0}
 start(){if(this.isConnected&&this.data&&this.r&&this.visible&&!this.rafId)this.rafId=requestAnimationFrame(t=>this.tick(t))}
+lightingFor(target){
+ const c=this.weather||{elevation:35,azimuth:160}
+ return illumination(c,this.sim,!target||target[6]||target[7]||this.demo||(!this.sim&&this.data.rpm==null))
+}
 tick(t){
 this.rafId=0
 let dt=this.last?min(.05,max(0,(t-this.last)/1000)):1/60;this.last=t;this.t+=dt
@@ -2237,8 +2264,7 @@ this.a[i]=i===12?x:x*x*(3-2*x)}
 this.v+= (min(9,speed/3.6)-this.v)*(1-Math.exp(-dt*5))
 if(!speed&&this.v<.008)this.v=0
 this.dist+=dt*this.v
-const c=this.weather||{winter:false,elevation:35,azimuth:160}
-const w=illumination(c,this.sim,target[6]||target[7]||this.demo||(!this.sim&&this.data.rpm==null))
+const w=this.lightingFor(target)
 if(!w.winter)this.depth=0
 this.depth??=w.depth
 if(this.depth!==w.depth){
