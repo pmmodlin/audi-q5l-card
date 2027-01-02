@@ -70,17 +70,19 @@ vec3 doorLight(vec2 ground,float day,float grain){
 }
 `
 
-// A projector is aimed slightly past the lower trim into the open doorway.
-// The slide turns with its hinge, perpendicular to the sill at full travel.
+// Aim past the lower trim in door coordinates so the footprint and the
+// long axis of the slide turn together. The two sides face one another.
 export function setBeam(buffer,i,door,source,angle){
  const j=i*4,side=i<2?1:-1
  const power=ramp(angle/.14)
  buffer[j+3]=0
  if(power===0)return 0
+ source.x-=side*(i%2 ? .325 : .245)
+ source.z-=i%2 ? .34 : .185
  door.localToWorld(source)
- buffer[j]=source.x+side*(i%2 ? .101 : .032)
- buffer[j+1]=source.z-(i%2 ? .51 : .37)
- buffer[j+2]=side*Math.PI/2+door.rotation.y-hinges[i]
+ buffer[j]=source.x
+ buffer[j+1]=source.z
+ buffer[j+2]=door.rotation.y+(side>0?Math.PI:0)
  // The sill masks the light when the door is almost closed.
  buffer[j+3]=power*ramp((Math.abs(buffer[j])-.91)/.18)
  return power

@@ -792,6 +792,7 @@ async function engine(canvas,signal,initialLighting){
     float strip=exp(-abs(R.y-.19)*9.)*.017+exp(-abs(R.y+.48)*13.)*.008;
     vec3 gloss=(forest*(.048+.12*grazing)+strip)*envTint;
     outgoingLight*=${paint?'.68':'.92'};outgoingLight+=gloss*.71*${paint?'1.':'1.38'};
+    ${paint?'outgoingLight*=1.+.38*(1.-qLight);':''}
     #include <opaque_fragment>`)
   }
  }
@@ -1194,12 +1195,13 @@ async function engine(canvas,signal,initialLighting){
    sun.color.setRGB(.42+.58*day+.35*amber,.56+.405*day-.11*amber,1.-.14*day-.48*amber)
    if(k===1)sun.color.setRGB(.63+.4*amber,.805,1.)
    sun.shadow.intensity=.62;sun.intensity=.13+day*[1.26,1.97,2.4,.84][k]+amber*.74
-   skyFill.intensity=.24+day*(cold?.76:.61)
+   const night=1-day
+   skyFill.intensity=.24+day*(cold?.76:.61)+.054*night
    skyFill.color.setRGB(.47+day*.28,.63+day*.21,1)
    skyFill.groundColor.setRGB(cold?.48:.23,cold?.58:.22,cold?.72:.22)
-   rim.intensity=.54+.48*day+.63*amber
-   scene.environmentIntensity=(.46+1.02*day)*(cold?.95:1.)
-   renderer.toneMappingExposure=.8+.24*day
+   rim.intensity=.54+.48*day+.63*amber+.14*night
+   scene.environmentIntensity=(.46+1.02*day+.09*night)*(cold?.95:1.)
+   renderer.toneMappingExposure=.91+.13*day
    renderer.shadowMap.needsUpdate=true
   }
   mats.Paint.envMapIntensity=.81+.36*(1-day)

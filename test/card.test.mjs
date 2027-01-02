@@ -102,7 +102,7 @@ test('Packaged model is self-contained and matches the cache digest',()=>{
  assert.ok(readFileSync('dist/audi-q5l-card.js','utf8').includes(createHash('sha256').update(b).digest('base64')))
 })
 
-test('Each beam follows its own hinge, clears the sill and projects across it',()=>{
+test('Each projection follows its door and stays parallel to its lower edge',()=>{
  const beams=new Float32Array(16)
  const glb=model
  const {nodes}=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)))
@@ -115,12 +115,23 @@ test('Each beam follows its own hinge, clears the sill and projects across it',(
   }
   assert.equal(update(0),0)
   assert.ok(update(.07)>0&&update(.07)<1)
+  const j=4*i
+  let center
+  for(const f of [.25,.5,.75,1]){
+   update(f)
+   const axis=new Vector3(0,0,-1).applyQuaternion(door.quaternion)
+   const heading=beams[j+2]
+   const slide=new Vector3(-Math.sin(heading),0,-Math.cos(heading))
+   assert.ok(Math.abs(slide.dot(axis)+side)<1e-6)
+   const local=door.worldToLocal(new Vector3(beams[j],0,beams[j+1]))
+   center??=local
+   assert.ok(local.distanceTo(center)<1e-6)
+  }
   update(.65)
   const before=beams[4*i]
   assert.equal(update(1),1)
   assert.ok(side*beams[4*i]>1.1&&side*(beams[4*i]-before)>0)
   assert.equal(beams[4*i+3],1)
-  assert.ok(Math.abs(Math.sin(beams[4*i+2])-side)<1e-6)
  }
  for(let i=0;i<8;i++)assert.ok(Math.abs(beams[i]-(i%4===0?-1:1)*beams[i+8])<1e-6||i%4===2)
  setBeam(beams,1,null,null,0)
